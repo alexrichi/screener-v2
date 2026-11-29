@@ -9,6 +9,7 @@ const {
   readWindowState,
   saveWindowState,
 } = require('./window-state.cjs');
+const { isAllowedExternalUrl } = require('./external-links.cjs');
 
 const SIDECAR_PORT = 8787;
 const SMOKE = process.argv.includes('--smoke');
@@ -366,14 +367,7 @@ function registerWindowIpc() {
 
   ipcMain.on('screener:open-external', (event, raw) => {
     if (event.sender !== mainWindow?.webContents) return;
-    try {
-      const url = new URL(String(raw));
-      const partner =
-        url.hostname === 'hashhedge.com' || url.hostname === 'www.hashhedge.com';
-      if (url.protocol === 'https:' && partner) void shell.openExternal(url.toString());
-    } catch {
-      // Malformed URL: nothing to open.
-    }
+    if (isAllowedExternalUrl(raw)) void shell.openExternal(String(raw));
   });
 
   ipcMain.handle('screener:get-update-status', () => updateStatus);

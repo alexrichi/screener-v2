@@ -17,6 +17,7 @@ import { formatClock, formatPrice, layoutLabel } from '../lib/format';
 import { APP_VERSION, BUILD_VERSION } from '../lib/buildVersion';
 import { openVelaPanel } from '../lib/velaPanels';
 import { openPartner } from '../lib/partner';
+import { CHANGELOG_URL, REPORT_BUG_URL, openExternal } from '../lib/external';
 import { VENUE_CATALOG, venueLabel } from '../venues/catalog';
 import { VenueIcon } from '../venues/venueIcons';
 import { useTheme } from '../ui/theme';
@@ -306,6 +307,18 @@ export function AppHeader({
                         className="z-50 outline-none"
                       >
                         <Menu.Popup className={menuPopupClass}>
+                          <Menu.Item
+                            className={menuItemClass}
+                            onClick={() => openExternal(REPORT_BUG_URL)}
+                          >
+                            Report a bug
+                          </Menu.Item>
+                          <Menu.Item
+                            className={menuItemClass}
+                            onClick={() => openExternal(CHANGELOG_URL)}
+                          >
+                            Changelog
+                          </Menu.Item>
                           <Menu.Item
                             className={menuItemClass}
                             onClick={() => setAboutOpen(true)}

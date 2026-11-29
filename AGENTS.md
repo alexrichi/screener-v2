@@ -1002,7 +1002,9 @@ title bar: `app-titlebar` is the drag region, interactive children are
 `no-drag`, and `padding-right` reserves the native window controls. The
 hamburger menu is Base UI `Menu` and drives existing React actions. Keep
 `electron/preload.cjs` as the only main/renderer bridge; it exposes title-bar
-theme and window actions, never `ipcRenderer` itself. The main process keeps the
+theme and window actions, never `ipcRenderer` itself; `openExternal` is limited
+by the main process allow-list to this repository's GitHub pages and the
+partner link. The main process keeps the
 window bounds and maximized flag in `window.json` under `userData`
 (`electron/window-state.cjs`), restores them only when they still land on a
 connected display, clamps the size to that display's work area and keeps the
@@ -1308,8 +1310,9 @@ Useful browser probes:
   rest of the file keeps its length. `apply_script` with a 100k source returns
   `applied: false` instead of overwriting the buffer.
 - The topbar hamburger opens `File / View / Window / Help`; File and View actions
-  drive the existing React state, Window uses the preload bridge, and About opens
-  the app modal.
+  drive the existing React state, Window uses the preload bridge, About opens
+  the app modal, and `Report a bug` / `Changelog` open the repository's GitHub
+  pages through the preload bridge.
 - The Electron title bar has `titlebar.bridge=true`, a non-zero
   `paddingRight`, and `appRegion=drag` in the smoke result; the native window
   controls do not overlap the header buttons. Resize the window, quit and
