@@ -15,8 +15,9 @@ TypeScript app; there is no private backend and no API key.
   indicators, the scanner, and the AI debug worker
 - Monaco Editor and Pine language support from the local
   `@screener/pine-editor/monaco` entry, loaded lazily with the editor chunk
-- The local MIT `pine-script-syntax-highlighter` checkout for hover docs,
-  formatter, signature help, semantic tokens and the outline
+- The MIT `pine-script-syntax-highlighter` core, vendored in
+  `pine-editor/src/vendor/pine-highlighter`, for hover docs, formatter,
+  signature help, semantic tokens and the outline
 - Public REST/WS market data from Binance spot and USDⓈ-M perps, OKX, plus
   Bybit, Bitget, Hyperliquid, and Coinbase through their public APIs,
   normalized by `VenueAdapter`

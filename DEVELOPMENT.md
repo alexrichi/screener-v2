@@ -9,11 +9,12 @@
   ../Vela
   ../pine-engine
   ../pine-editor
-  ../pine-script-syntax-highlighter
   ```
 
-  Those repositories stay private. Local builds use the working trees; CI is not
-  configured.
+  The editor vendors the Pine syntax highlighter core at
+  `../pine-editor/src/vendor/pine-highlighter`, so there is no separate
+  highlighter checkout. Those repositories stay private. Local builds use the
+  working trees; CI is not configured.
 - No `.env` is needed. The AI key lives in
   `%APPDATA%\screener-v2\ai.json`, never in the repository.
 
@@ -106,8 +107,11 @@ The script passes `--publish never`; nothing is uploaded.
    git -C ../Vela rev-parse --short HEAD
    git -C ../pine-engine rev-parse --short HEAD
    git -C ../pine-editor rev-parse --short HEAD
-   git -C ../pine-script-syntax-highlighter rev-parse --short HEAD
    ```
+
+   The vendored highlighter's version and commit live in
+   `../pine-editor/src/vendor/pine-highlighter/README.md`; include them when the
+   vendored copy changes.
 
 4. Build the installer:
 

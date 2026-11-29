@@ -115,7 +115,6 @@ export default defineConfig({
         path.resolve(root, '../Vela'),
         path.resolve(root, '../pine-engine'),
         path.resolve(root, '../pine-editor'),
-        path.resolve(root, '../pine-script-syntax-highlighter'),
       ],
     },
   },
