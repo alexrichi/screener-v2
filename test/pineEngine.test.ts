@@ -14,6 +14,96 @@ function waitFor(check: () => boolean, timeout = 5000): Promise<void> {
   });
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+describe('inactive workspace gate', () => {
+  it('skips live runs while hidden and recomputes once on activation', async () => {
+    const bars = Array.from({ length: 4 }, (_, index) => ({
+      time: index * 15 * 60_000,
+      open: 100 + index,
+      high: 110 + index,
+      low: 90 + index,
+      close: 100 + index,
+      volume: 10,
+    }));
+    let active = false;
+    const models: IndicatorModel[] = [];
+    const engine = new PineEngine({ isActive: () => active });
+    const prepared = await engine.prepare(
+      `//@version=6
+indicator("Gate")
+plot(close, "Close")`,
+      'gate',
+    );
+    const request = {
+      prepared,
+      market: { symbol: 'BINANCE:BTCUSDT.P', timeframe: '15' },
+      bars,
+      mode: 'static',
+      historyState: 'complete',
+    } as unknown as ExecutionRequest;
+    const handlers = {
+      onModel: (model: IndicatorModel) => models.push(model),
+    } as unknown as ExecutionHandlers;
+
+    const session = engine.execute(request, handlers);
+    await waitFor(() => models.length > 0);
+    const initial = models.length;
+
+    session.notifyBars();
+    session.notifyBars('complete');
+    session.setVisibleRange({ left: bars[0]!.time, right: bars[bars.length - 1]!.time });
+    await sleep(150);
+    expect(models.length).toBe(initial);
+
+    active = true;
+    engine.nudge();
+    await waitFor(() => models.length > initial);
+    session.stop();
+
+    expect(() => new PineEngine({ isActive: () => false }).nudge()).not.toThrow();
+  });
+
+  it('runs AI debug probes on a hidden workspace', async () => {
+    const bars = Array.from({ length: 4 }, (_, index) => ({
+      time: index * 15 * 60_000,
+      open: 100 + index,
+      high: 110 + index,
+      low: 90 + index,
+      close: 100 + index,
+      volume: 10,
+    }));
+    const models: IndicatorModel[] = [];
+    const engine = new PineEngine({ isActive: () => false });
+    const prepared = await engine.prepare(
+      `//@version=6
+indicator("AI probe")
+plot(close, "Close")`,
+      'ai-debug-1',
+    );
+    const request = {
+      prepared,
+      market: { symbol: 'BINANCE:BTCUSDT.P', timeframe: '15' },
+      bars,
+      mode: 'static',
+      historyState: 'complete',
+    } as unknown as ExecutionRequest;
+    const handlers = {
+      onModel: (model: IndicatorModel) => models.push(model),
+    } as unknown as ExecutionHandlers;
+
+    const session = engine.execute(request, handlers);
+    await waitFor(() => models.length > 0);
+    const initial = models.length;
+
+    session.notifyBars();
+    await waitFor(() => models.length > initial);
+    session.stop();
+  });
+});
+
 describe('PineEngine intrabar feed', () => {
   it('fetches lower-timeframe bars through fetchSeries', async () => {
     const bars = Array.from({ length: 4 }, (_, index) => ({

@@ -376,9 +376,17 @@ test/venues.test.ts               instrument, adapter and rate-limit tests
   descending → ascending → unsorted; `ScreenerView.sort` is nullable.
 - The app mounts one Vela host per **visited** tab and keeps it alive; inactive
   hosts stay in the DOM with `visibility:hidden` (size preserved), so their
-  charts, engines and alerts keep running. Handles live in a
-  `Map<tabId, handle>`; every app action targets the active tab. A tab mounts on
-  first activation; closing it destroys its workspace.
+  charts, sidecar bar subscriptions and alerts keep running. Pine live runs are
+  the exception: the host's `isActive` gate makes `PineEngine.notifyBars` a
+  no-op on a hidden tab, and the `[active]` effect `nudge()`s every engine once
+  when the tab becomes visible, which recomputes the series from the bars the
+  sidecar already kept live. Until then its strategy metrics and chart
+  `alert()` output stay at the last completed run, while armed sidecar alerts
+  keep firing. The first run (add, Apply, layout restore, AI
+  `apply_live`/`run_script`) is never gated, and armed alerts stay
+  sidecar-owned. Handles live in a `Map<tabId, handle>`; every app action
+  targets the active tab. A tab mounts on first activation; closing it destroys
+  its workspace.
 - The Vela host listens to `state:changed`, `cell:active`, and `layout:changed`,
   debounces for 120 ms, and writes the active symbol/timeframe/layout back to the
   tab. Do not update state if the values are unchanged.
@@ -1243,7 +1251,10 @@ Useful browser probes:
   script (SMC, ~50 KB) adds the same way. After reload the saved source remains
   in the library.
 - Three workspace tabs stay live: add a saved or Library script to each, switch
-  between them, and every chart keeps its indicators and panel state. Reload the
+  between them, and every chart keeps its indicators and panel state, with its
+  bars and sidecar feeds still streaming. A hidden tab's Pine indicator stops
+  re-running on live ticks and recomputes once when the tab becomes visible
+  again; its plots catch up to the meantime bars. Reload the
   active tab restores its external scripts from the workspace document; other
   tabs restore on first visit. The chart source action opens Pine and selects the
   saved item in the Library panel.

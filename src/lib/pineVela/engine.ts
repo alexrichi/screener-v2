@@ -294,6 +294,12 @@ export interface PineEngineOptions {
   onWarning?: (message: string) => void;
   /** Inject a worker factory in tests or hosts without a global Worker. */
   workerFactory?: WorkerFactory;
+  /**
+   * Whether the owning workspace is visible. A hidden tab skips live bar runs
+   * (`nudge()` on activation recomputes once). Undefined means always active.
+   * The first run, input edits and explicit updates are never gated.
+   */
+  isActive?: () => boolean;
 }
 
 /**
@@ -308,6 +314,7 @@ export class PineEngine implements ScriptingEngine {
   readonly language = 'pine';
   readonly capabilities = { streaming: false, visibleRange: true, inputs: true };
   private readonly reported = new Set<string>();
+  private readonly sessions = new Set<ExecutionSession>();
   private readonly localPrograms = new Map<string, ReturnType<typeof compilePineSession>>();
   private worker: PineWorkerClient | null = null;
   private workerEnabled: boolean;
@@ -335,6 +342,18 @@ export class PineEngine implements ScriptingEngine {
     if (this.reported.has(message)) return;
     this.reported.add(message);
     this.options.onWarning?.(message);
+  }
+
+  private active(): boolean {
+    return this.options.isActive === undefined || this.options.isActive();
+  }
+
+  /** Recompute every live session once, when its workspace becomes visible. */
+  nudge(): void {
+    if (!this.active()) return;
+    // A forced run, not the live-tick cooldown path: the tab already missed the
+    // ticks, so it recomputes immediately.
+    for (const session of this.sessions) session.update({});
   }
 
   private prepared(
@@ -385,6 +404,10 @@ export class PineEngine implements ScriptingEngine {
       ...req.inputs,
     };
     let stopped = false;
+    // An AI `runScript` probe must report its `request.security` follow-up even
+    // on a hidden target: the host's live `notifyBars` drives that pass.
+    const alwaysRun = token.instanceId.startsWith('ai-debug-');
+    const inactive = (): boolean => !alwaysRun && !this.active();
     let snapshot: EngineContextSnapshot | null = null;
     let generation = 0;
     let running = false;
@@ -506,6 +529,9 @@ export class PineEngine implements ScriptingEngine {
 
     const run = async (force = false): Promise<void> => {
       if (stopped) return;
+      // The single choke point: cooldown/gesture timers and the pending chain
+      // reach `run()` without a reason, so a hidden tab must stop them here too.
+      if (!force && inactive()) return;
       if (!force) {
         if (busyGesture()) {
           if (cooldownTimer === null) {
@@ -590,7 +616,7 @@ export class PineEngine implements ScriptingEngine {
     // would compute every series twice at full cost. Wait for the complete signal.
     if (req.historyState !== 'backfill') void run(true);
 
-    return {
+    const session: ExecutionSession = {
       getContext: (select) => {
         if (!snapshot) return Promise.resolve(null);
         if (!select) return Promise.resolve(snapshot);
@@ -604,6 +630,7 @@ export class PineEngine implements ScriptingEngine {
           clearTimeout(cooldownTimer);
           cooldownTimer = null;
         }
+        this.sessions.delete(session);
         runner.stop();
       },
       update: (next) => {
@@ -612,15 +639,21 @@ export class PineEngine implements ScriptingEngine {
       },
       setVisibleRange: (range) => {
         visibleRange = range;
+        if (inactive()) return;
         void run(true);
       },
       notifyBars: (reason) => {
         if (reason === 'backfill') return;
+        // Gate every reason, including 'complete': it forces the run past the
+        // choke point, so the entry gate is what keeps a hidden tab quiet.
+        if (inactive()) return;
         if (reason === undefined && busyGesture()) return;
         // A completed backfill is a fresh chart; do not hide it behind the
         // live-tick cooldown.
         void run(reason === 'complete');
       },
     };
+    this.sessions.add(session);
+    return session;
   }
 }

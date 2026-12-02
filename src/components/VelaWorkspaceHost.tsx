@@ -760,6 +760,9 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
     savedScriptsRef.current = savedScripts;
     const activeRef = useRef(active);
     activeRef.current = active;
+    const pineEnginesRef = useRef<Set<PineEngine>>(new Set());
+    /** Whether the previous render was active, so `nudge()` runs only on a return. */
+    const wasActiveRef = useRef(active);
     const syncMaximizeRef = useRef<() => void>(() => {});
     const [alertDraft, setAlertDraft] = useState<AlertDraft | null>(null);
 
@@ -886,10 +889,14 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
               ]),
             ),
             engines: {
-              pine: () =>
-                new PineEngine({
+              pine: () => {
+                const engine = new PineEngine({
                   onWarning: (message) => toast.warning(message, { duration: 8000 }),
-                }),
+                  isActive: () => activeRef.current,
+                });
+                pineEnginesRef.current.add(engine);
+                return engine;
+              },
             },
             live: true,
             theme: theme === 'dark' ? velaDarkTheme : velaLightTheme,
@@ -1005,6 +1012,7 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
         if (activeRef.current) clearMaximizeBridge();
         detachHistory();
         ws.destroy();
+        pineEnginesRef.current.clear();
         if (wsRef.current === ws) wsRef.current = null;
       };
       // One host per visited tab; this effect owns that workspace until the tab
@@ -1024,6 +1032,12 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
     }, [theme]);
 
     useEffect(() => {
+      const becameActive = active && !wasActiveRef.current;
+      wasActiveRef.current = active;
+      // Hidden tabs skip live Pine runs; recompute once when the tab returns.
+      if (becameActive) {
+        for (const engine of pineEnginesRef.current) engine.nudge();
+      }
       if (active) syncMaximizeRef.current();
     }, [active]);
 
