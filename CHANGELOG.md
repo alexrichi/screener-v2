@@ -3,6 +3,21 @@
 The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
+## 0.4.3 — 2026-12-04
+
+- Hidden workspace tabs stop re-running their Pine indicators on every live
+  tick. Their charts and sidecar feeds stay live; returning to a tab recomputes
+  each script once over the bars that arrived, and idle Pine workers exit on
+  background tabs. The first run (adding or applying a script, restoring a
+  layout, the AI probes) is never paused, and armed alerts in the sidecar keep
+  firing. Strategy metrics and chart `alert()` output on a hidden tab stay at
+  the last completed run until the tab is opened.
+- The Help menu carries `Report a bug` and `Changelog`, which open the
+  project's GitHub pages. The desktop build ships the external-link allow-list,
+  so the renderer can only hand allow-listed URLs to the system browser.
+- Vela 0.10.20 (vela-ui 0.4.5): horizontal line and ray label positions, a
+  server-time-aware clock, and drawing, renderer and history-load fixes.
+
 ## 0.4.2 — 2026-11-27
 Commit: 0398c41
 
