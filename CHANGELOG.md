@@ -4,6 +4,7 @@ The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
 ## 0.4.3 — 2026-12-04
+Commit: c716042
 
 - Hidden workspace tabs stop re-running their Pine indicators on every live
   tick. Their charts and sidecar feeds stay live; returning to a tab recomputes
