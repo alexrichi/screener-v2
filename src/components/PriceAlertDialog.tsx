@@ -4,13 +4,16 @@ import type {
   AlertNotificationPrefs,
   AlertPriceCondition,
   PriceAlertFrequency,
+  PriceAlertRule,
 } from '../types';
-import { addAlertRule } from '../lib/alerts';
+import { addAlertRule, updateAlertRule } from '../lib/alerts';
 import { formatPrice } from '../lib/format';
 import {
   defaultPriceAlertName,
+  parsePriceInput,
   PRICE_ALERT_CONDITIONS,
   PRICE_ALERT_FREQUENCIES,
+  priceDecimals,
   type PriceAlertSeed,
 } from '../lib/priceAlert';
 import { Modal } from '../ui/overlays';
@@ -24,12 +27,15 @@ function newId(): string {
 
 export function PriceAlertDialog({
   seed,
+  editRule,
   onClose,
 }: {
   seed: PriceAlertSeed | null;
+  editRule?: PriceAlertRule | null;
   onClose: () => void;
 }) {
   const [lastSeed, setLastSeed] = useState<PriceAlertSeed | null>(null);
+  const [lastEdit, setLastEdit] = useState<PriceAlertRule | null>(null);
   const [condition, setCondition] = useState<AlertPriceCondition>('crossing');
   const [price, setPrice] = useState('');
   const [name, setName] = useState('');
@@ -40,41 +46,82 @@ export function PriceAlertDialog({
     toast: true,
     sound: true,
     system: true,
+    telegram: false,
   });
   const [error, setError] = useState<string | null>(null);
 
-  // The dialog is remounted by key when a new seed arrives; seed once.
-  if (seed !== lastSeed) {
+  // Reseed only when the dialog's source identity changes, so a line drag that
+  // patches the store mid-edit cannot reset the open form.
+  const edit = editRule ?? null;
+  if (seed !== lastSeed || edit !== lastEdit) {
     setLastSeed(seed);
-    setCondition('crossing');
-    setPrice(seed ? seed.price.toFixed(seed.decimals) : '');
-    setName(seed ? defaultPriceAlertName(seed.symbol, 'crossing', seed.priceText) : '');
-    setNameTouched(false);
-    setFrequency('once');
-    setMessage('');
-    setNotify({ toast: true, sound: true, system: true });
+    setLastEdit(edit);
+    if (edit) {
+      const decimals = priceDecimals(edit.priceText);
+      setCondition(edit.condition);
+      setPrice(edit.price.toFixed(decimals));
+      setName(edit.name);
+      setNameTouched(true);
+      setFrequency(edit.frequency);
+      setMessage(edit.message ?? '');
+      setNotify({ ...edit.notify });
+    } else {
+      setCondition('crossing');
+      setPrice(seed ? seed.price.toFixed(seed.decimals) : '');
+      setName(seed ? defaultPriceAlertName(seed.symbol, 'crossing', seed.priceText) : '');
+      setNameTouched(false);
+      setFrequency('once');
+      setMessage('');
+      setNotify({ toast: true, sound: true, system: true, telegram: false });
+    }
     setError(null);
   }
 
-  const displayPrice = (value: number): string =>
-    seed ? formatPrice(value, seed.decimals) : String(value);
+  const decimals = editRule ? priceDecimals(editRule.priceText) : seed?.decimals ?? 2;
+  const symbolText = editRule ? editRule.target.symbol : seed?.symbol ?? '';
+  const levelText = editRule ? editRule.priceText : seed?.priceText ?? '';
+
+  const displayPrice = (value: number): string => formatPrice(value, decimals);
 
   const pickCondition = (next: AlertPriceCondition) => {
     setCondition(next);
-    const value = Number(price);
+    const value = parsePriceInput(price);
     if (!nameTouched && seed) {
-      setName(defaultPriceAlertName(seed.symbol, next, Number.isFinite(value) ? displayPrice(value) : seed.priceText));
+      setName(
+        defaultPriceAlertName(
+          seed.symbol,
+          next,
+          Number.isFinite(value) ? displayPrice(value) : seed.priceText,
+        ),
+      );
     }
   };
 
-  const create = () => {
-    if (!seed) return;
-    const value = Number(price);
+  const submit = () => {
+    const value = parsePriceInput(price);
     if (!Number.isFinite(value) || value <= 0) {
       setError('Enter a positive price.');
       return;
     }
     const priceText = displayPrice(value);
+    if (editRule) {
+      const updated = updateAlertRule(editRule.id, {
+        price: value,
+        priceText,
+        name: name.trim() || defaultPriceAlertName(editRule.target.symbol, condition, priceText),
+        condition,
+        frequency,
+        message: message.trim() || '',
+        notify,
+      });
+      if (!updated) {
+        setError('The alert could not be saved. Remove an old alert and try again.');
+        return;
+      }
+      onClose();
+      return;
+    }
+    if (!seed) return;
     const rule = addAlertRule({
       version: 1,
       id: newId(),
@@ -108,29 +155,31 @@ export function PriceAlertDialog({
 
   return (
     <Modal
-      open={seed !== null}
+      open={seed !== null || editRule != null}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title="New price alert"
+      title={editRule ? 'Edit price alert' : 'New price alert'}
       description={
-        seed
-          ? `${seed.velaSymbol} · checks the live 1m price`
-          : undefined
+        editRule
+          ? `${editRule.target.velaSymbol} · checks the live 1m price`
+          : seed
+            ? `${seed.velaSymbol} · checks the live 1m price`
+            : undefined
       }
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={create}>
+          <Button onClick={submit}>
             <Bell className="size-3.5" />
-            Create alert
+            {editRule ? 'Save changes' : 'Create alert'}
           </Button>
         </>
       }
     >
-      {seed ? (
+      {seed || editRule ? (
         <div className="flex flex-col gap-4 text-[12px]">
           <div className="flex gap-3">
             <label className="flex min-w-0 flex-1 flex-col gap-1">
@@ -153,8 +202,8 @@ export function PriceAlertDialog({
                 inputMode="decimal"
                 onChange={(event) => {
                   setPrice(event.target.value);
-                  const value = Number(event.target.value);
-                  if (!nameTouched) {
+                  const value = parsePriceInput(event.target.value);
+                  if (!nameTouched && seed) {
                     setName(
                       defaultPriceAlertName(
                         seed.symbol,
@@ -202,7 +251,7 @@ export function PriceAlertDialog({
             <input
               value={message}
               onChange={(event) => setMessage(event.target.value)}
-              placeholder={`${seed.symbol} crossed ${seed.priceText}`}
+              placeholder={`${symbolText} crossed ${levelText}`}
               className="h-8 rounded-md border border-border bg-background px-2 text-[12px] text-foreground outline-none focus:border-primary"
             />
           </label>
@@ -214,6 +263,7 @@ export function PriceAlertDialog({
                 ['toast', 'In-app toast'],
                 ['sound', 'Sound'],
                 ['system', 'System notification'],
+                ['telegram', 'Telegram'],
               ] as const
             ).map(([key, label]) => (
               <label key={key} className="flex items-center gap-2 text-foreground">

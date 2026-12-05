@@ -14,6 +14,7 @@ import type { ScreenerConfig, VenueId } from '../src/types';
 import type { OrderFlowFrame } from '../src/lib/orderflow';
 import { handleAi } from './ai';
 import { AlertService } from './alerts';
+import { formatTelegramAlert, handleTelegram, sendTelegram } from './telegram';
 import { VenueHub } from './hub';
 import { resolveIcon } from './icons';
 import { librarySource } from './luxalgo';
@@ -118,7 +119,15 @@ const screener = new ScreenerService({
 
 // Alert rules and their event log are owned by the process, not by a renderer
 // connection: jobs keep running between sockets and survive a sidecar restart.
-const alerts = new AlertService({ hubs, streams });
+const alerts = new AlertService({
+  hubs,
+  streams,
+  telegram: (event, rule) => {
+    void sendTelegram(formatTelegramAlert(event, rule)).catch((error) => {
+      console.warn('[telegram]', error instanceof Error ? error.message : error);
+    });
+  },
+});
 
 // Order flow is live-only: each browser session drives a ref-counted set of
 // public venue book and trade sockets.
@@ -209,6 +218,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
   const url = new URL(req.url ?? '/', `http://${req.headers.host ?? `${host}:${port}`}`);
   const path = url.pathname.replace(/\/+$/, '') || '/';
   if (await handleAi(req, res, path)) return;
+  if (await handleTelegram(req, res, path)) return;
 
   if (path === '/screener/snapshot' && req.method === 'GET') {
     screener.start();

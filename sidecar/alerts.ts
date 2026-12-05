@@ -35,6 +35,8 @@ type Send = (payload: unknown) => void;
 interface Options {
   hubs: Map<VenueId, VenueHub>;
   streams?: Map<string, BarsStream>;
+  /** Fire-and-forget Telegram delivery; the renderer never holds the token. */
+  telegram?: (event: AlertEvent, rule: AlertRunnerRule) => void;
 }
 
 interface Job {
@@ -116,6 +118,8 @@ export class AlertService {
   private readonly lastEvaluated = new Map<string, number>();
   /** Unknown request venues already logged; the chart treats them as `na` too. */
   private readonly skippedVenues = new Set<string>();
+  /** Event ids already handed to Telegram, so a re-evaluated bar sends once. */
+  private readonly telegramSent = new Set<string>();
 
   constructor(private readonly opts: Options) {
     this.stored = loadStored();
@@ -182,6 +186,22 @@ export class AlertService {
 
   private fail(ruleId: string, error: unknown): void {
     this.broadcast({ op: 'alerts.error', ruleId, error: errorMessage(error) });
+  }
+
+  /** Fire-and-forget Telegram delivery, deduplicated across re-evaluated bars. */
+  private deliverTelegram(event: AlertEvent, rule: AlertRunnerRule): void {
+    if (!this.opts.telegram || rule.notify.telegram !== true) return;
+    if (this.telegramSent.has(event.id)) return;
+    if (this.telegramSent.size >= MAX_STORED_EVENTS) {
+      const oldest = this.telegramSent.values().next().value;
+      if (oldest !== undefined) this.telegramSent.delete(oldest);
+    }
+    this.telegramSent.add(event.id);
+    try {
+      this.opts.telegram(event, rule);
+    } catch {
+      /* delivery must never stall evaluation */
+    }
   }
 
   /** Jobs stop; `lastEvaluated` deliberately survives the next arm. */
@@ -303,6 +323,8 @@ export class AlertService {
     group.prevClose = bar.close;
     if (prev === null || !Number.isFinite(prev) || !Number.isFinite(bar.close)) return;
     const events: AlertEvent[] = [];
+    const deliveries: Array<{ event: AlertEvent; rule: PriceAlertRule & { targets: string[] } }> =
+      [];
     const retire: string[] = [];
     for (const state of group.rules.values()) {
       const level = state.rule.price;
@@ -340,11 +362,13 @@ export class AlertService {
         time: Date.now(),
         receivedAt: Date.now(),
       });
+      deliveries.push({ event: events[events.length - 1]!, rule: state.rule });
       if (state.rule.frequency === 'once') retire.push(state.rule.id);
     }
     if (events.length === 0) return;
     this.record(events);
     this.broadcast({ op: 'alerts.event', events });
+    for (const { event, rule } of deliveries) this.deliverTelegram(event, rule);
     for (const ruleId of retire) {
       group.rules.delete(ruleId);
       this.retireOnceRule(ruleId);
@@ -507,6 +531,7 @@ export class AlertService {
       if (events.length > 0) {
         this.record(events);
         this.broadcast({ op: 'alerts.event', events });
+        for (const event of events) this.deliverTelegram(event, job.rule);
         if (job.rule.frequency === 'once') {
           job.active = false;
           this.retireOnceRule(job.rule.id);

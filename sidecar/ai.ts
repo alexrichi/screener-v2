@@ -242,6 +242,13 @@ async function readBody(req: http.IncomingMessage, limit = BODY_LIMIT): Promise<
 }
 
 async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  // A JSON content type cannot be set by a cross-origin "simple" request, so
+  // this rejects a hostile page posting to the loopback route without a
+  // preflight (the preflight does not allow the header).
+  const type = String(req.headers['content-type'] ?? '').toLowerCase();
+  if (!type.startsWith('application/json')) {
+    throw new Error('Content-Type must be application/json');
+  }
   const text = (await readBody(req)).toString('utf8');
   if (!text.trim()) return {};
   const parsed: unknown = JSON.parse(text);

@@ -5,6 +5,7 @@ import type {
   IndicatorRow,
   PineInputValues,
   PlotColumn,
+  PriceAlertRule,
   ScanProgress,
   ScanResult,
   ScreenerView,
@@ -49,7 +50,8 @@ import {
 import { setLayoutsActionLabel, setLayoutsBridge } from './lib/velaLayouts';
 import { setAiBridge, setAiRailState } from './lib/velaAi';
 import { setChartMenuBridge } from './lib/velaContextMenu';
-import { alertRules, setAlertOpenHandler } from './lib/alerts';
+import { setTradingLineActionHandler } from './lib/velaAlertLines';
+import { alertRules, removeAlertRule, setAlertOpenHandler, setAlertSound } from './lib/alerts';
 import { resolveAlertChart } from './lib/alertTarget';
 import {
   VelaWorkspaceHost,
@@ -151,6 +153,7 @@ const DEFAULT_SETTINGS: Settings = {
   metricsTimeframe: '15',
   rvolDays: 7,
   rsiPeriod: 14,
+  alertSound: 'beep',
 };
 
 function isPineInputs(value: unknown): value is PineInputValues {
@@ -300,6 +303,11 @@ export default function App() {
   const { rows, status, loading, error, refresh } = useScreener({
     config: metricsConfig,
   });
+
+  // The alert store stays React-free; Settings only feeds it the chosen tone.
+  useEffect(() => {
+    setAlertSound(settings.alertSound ?? 'beep');
+  }, [settings.alertSound]);
   const venueErrors = useMemo(
     () =>
       Object.fromEntries(
@@ -418,9 +426,10 @@ export default function App() {
     null,
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'screener' | 'ai'>('screener');
+  const [settingsTab, setSettingsTab] = useState<'screener' | 'ai' | 'alerts'>('screener');
   const [indicatorOpen, setIndicatorOpen] = useState(false);
   const [priceAlertSeed, setPriceAlertSeed] = useState<PriceAlertSeed | null>(null);
+  const [priceAlertEdit, setPriceAlertEdit] = useState<PriceAlertRule | null>(null);
   const [indicatorRows, setIndicatorRows] = useState<IndicatorRow[]>([]);
   const [indicatorPrefs, setIndicatorPrefs] = usePersistedState<PickerPrefs>(
     PICKER_PREFS_KEY,
@@ -2042,10 +2051,31 @@ export default function App() {
         ]);
         return result?.errors[0] ?? null;
       },
-      openPriceAlert: (seed) => setPriceAlertSeed(seed),
+      openPriceAlert: (seed) => {
+        setPriceAlertEdit(null);
+        setPriceAlertSeed(seed);
+      },
     });
     return () => setChartMenuBridge(null);
   }, [activeWorkspace]);
+
+  // A click on an alert's trading line: the pill opens the editor, its X deletes
+  // the rule (which removes the line through the reconciler).
+  useEffect(() => {
+    setTradingLineActionHandler(({ action, props }) => {
+      if (props.kind !== 'alert' || !props.refId) return;
+      if (action === 'remove') {
+        removeAlertRule(props.refId);
+        return;
+      }
+      const rule = alertRules().find((item) => item.id === props.refId);
+      if (rule?.kind === 'price') {
+        setPriceAlertSeed(null);
+        setPriceAlertEdit(rule);
+      }
+    });
+    return () => setTradingLineActionHandler(null);
+  }, []);
 
   // A notification or alert-history click lands on the chart the alert came
   // from: its tab when one still shows the symbol, else a new tab at the rule's
@@ -2477,7 +2507,14 @@ export default function App() {
                 onImportFile={(file) => void importLibraryFile(file)}
               />
             ),
-            alerts: <AlertsPanel />,
+            alerts: (
+              <AlertsPanel
+                onEditPriceAlert={(rule) => {
+                  setPriceAlertSeed(null);
+                  setPriceAlertEdit(rule);
+                }}
+              />
+            ),
             orderflow: <OrderFlowPanel symbol={activeTab?.symbol ?? ''} />,
           }}
         />
@@ -2700,7 +2737,11 @@ export default function App() {
 
       <PriceAlertDialog
         seed={priceAlertSeed}
-        onClose={() => setPriceAlertSeed(null)}
+        editRule={priceAlertEdit}
+        onClose={() => {
+          setPriceAlertSeed(null);
+          setPriceAlertEdit(null);
+        }}
       />
 
       <SettingsDialog

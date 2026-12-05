@@ -6,7 +6,7 @@ import {
   type WidgetContext,
 } from '@luxalgo/vela/plugin';
 import { formatPrice } from './format';
-import type { PriceAlertSeed } from './priceAlert';
+import { tickDecimals, type PriceAlertSeed } from './priceAlert';
 import { VENUE_IDS, velaNameOf, venueForVelaName } from '../venues/catalog';
 import type { VenueId } from '../venues/types';
 
@@ -24,14 +24,6 @@ export interface ChartMenuBridge {
   drawHLine(price: number, time: number): string | null;
   /** Open the price-alert dialog with the clicked level and target. */
   openPriceAlert(seed: PriceAlertSeed): void;
-}
-
-/** Decimal places of the active chart's tick, matching the axis width. */
-function tickDecimals(mintick: number | undefined): number {
-  if (!mintick || !Number.isFinite(mintick) || mintick <= 0) return 2;
-  const text = mintick.toFixed(12).replace(/0+$/, '').replace(/\.$/, '');
-  const dot = text.indexOf('.');
-  return dot < 0 ? 0 : Math.min(8, text.length - dot - 1);
 }
 
 let bridge: ChartMenuBridge | null = null;

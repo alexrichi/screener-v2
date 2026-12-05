@@ -1,5 +1,6 @@
 import { toast } from 'sonner';
-import type { AlertEvent, AlertRule } from '../types';
+import type { AlertEvent, AlertRule, AlertSoundId } from '../types';
+import { playAlertSound } from './alertSound';
 import {
   MAX_ALERT_RULES,
   parseAlertEvents,
@@ -155,26 +156,45 @@ export function setAlertRuleEnabled(id: string, enabled: boolean): void {
   emit();
 }
 
-function beep(): void {
-  try {
-    const Ctor = (globalThis as { AudioContext?: typeof AudioContext }).AudioContext;
-    if (!Ctor) return;
-    const context = new Ctor();
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
-    oscillator.type = 'sine';
-    oscillator.frequency.value = 880;
-    gain.gain.setValueAtTime(0.0001, context.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.08, context.currentTime + 0.01);
-    gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.16);
-    oscillator.connect(gain);
-    gain.connect(context.destination);
-    oscillator.start();
-    oscillator.stop(context.currentTime + 0.18);
-    oscillator.addEventListener('ended', () => void context.close());
-  } catch {
-    /* audio is a bonus, never a failure */
-  }
+function sameRule(a: AlertRule, b: AlertRule): boolean {
+  return (
+    JSON.stringify({ ...a, updatedAt: 0 }) === JSON.stringify({ ...b, updatedAt: 0 })
+  );
+}
+
+/**
+ * Patch a rule and revalidate it. Ids, kind and creation time are immutable; a
+ * patch that parses to the current rule is a no-op and keeps the same object.
+ */
+export function updateAlertRule(
+  id: string,
+  patch: Partial<AlertRule>,
+): AlertRule | null {
+  const index = rules.findIndex((rule) => rule.id === id);
+  if (index < 0) return null;
+  const current = rules[index]!;
+  const parsed = parseAlertRule({
+    ...current,
+    ...patch,
+    id: current.id,
+    kind: current.kind,
+    createdAt: current.createdAt,
+  });
+  if (!parsed) return null;
+  if (sameRule(parsed, current)) return current;
+  const next = { ...parsed, updatedAt: Date.now() };
+  rules = rules.map((rule, at) => (at === index ? next : rule));
+  persist();
+  emitRules();
+  emit();
+  return next;
+}
+
+let currentSound: AlertSoundId = 'beep';
+
+/** Global tone chosen in Settings; rules only decide whether to play it. */
+export function setAlertSound(id: AlertSoundId): void {
+  currentSound = id;
 }
 
 let alertOpenHandler: ((event: AlertEvent) => void) | null = null;
@@ -248,7 +268,7 @@ function notify(rule: AlertRule, event: AlertEvent): void {
       },
     });
   }
-  if (rule.notify.sound) beep();
+  if (rule.notify.sound) playAlertSound(currentSound);
   if (rule.notify.system) {
     systemNotify(
       `${event.symbol} · ${rule.name}`,

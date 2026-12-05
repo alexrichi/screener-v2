@@ -285,7 +285,11 @@ the same `build` string.
   `alertcondition()` / `alert()` calls for one symbol and timeframe. The alert
   keeps running on closed bars after the chart or tab closes, and the Alerts
   panel shows the armed rules plus a persistent history with toast, sound and
-  system notifications. The runner lives in the sidecar process, so alerts also
+  system notifications. Each rule also has a Telegram channel; the bot token and
+  chat id live in Settings → Alerts (in the sidecar's profile, never in the
+  window), and the same tab picks the shared alert sound. Telegram delivery runs
+  in the sidecar, so it continues while the window is minimized and stops with
+  the app. The runner lives in the sidecar process, so alerts also
   survive an app reload and a sidecar restart: missed events arrive as one
   summary toast when the app reconnects, cleared history stays cleared, and an
   only-once rule is never re-armed after it fired. A fully closed app does not
@@ -300,9 +304,16 @@ the same `build` string.
   or `Crossing Down`, the frequency `Only once` or `Every time`. The sidecar
   watches the symbol's live 1-minute bar with `high`, `low` and the previous
   close, so a sweep that crosses and returns still fires, and one stream serves
-  every price alert on that symbol. Price alerts share the Alerts panel, history
-  and notification settings, and keep running after the chart or tab closes.
-  Evaluation is always on the live 1m bar, whatever timeframe the chart shows.
+  every price alert on that symbol. Every price alert also draws a draggable
+  level line on charts of that symbol, with a pill showing its live price and
+  condition. The line itself is inert: drag its pill to move the level, click
+  the pill to edit the rule, and its X deletes it. The Alerts panel's pencil edits the same rule (condition,
+  price, name, frequency, message and notification channels); the panel price
+  follows a drag, while the alert name does not. The line is one reusable
+  drawing object, ready to carry order and position levels later. Price alerts
+  share the Alerts panel, history and notification settings, and keep running
+  after the chart or tab closes. Evaluation is always on the live 1m bar,
+  whatever timeframe the chart shows.
 - Alert notifications are clickable. `Open chart` on a toast, a click on the
   system notification, or the `Open chart` link in the Alerts panel's history
   opens the tab that already shows the symbol; when no tab does, it opens a new

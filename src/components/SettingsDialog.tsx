@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react';
-import type { Settings, VenueId } from '../types';
+import type { AlertSoundId, Settings, VenueId } from '../types';
 import { clearAiConfig, saveAiConfig, type AiStatus } from '../lib/ai/model';
 import { AI_PROVIDERS, presetById, providerIdFor } from '../lib/ai/providers';
+import { ALERT_SOUNDS, playAlertSound } from '../lib/alertSound';
+import {
+  clearTelegramConfig,
+  fetchTelegramStatus,
+  saveTelegramConfig,
+  testTelegram,
+  type TelegramStatus,
+} from '../lib/telegram';
 import { defaultMinVolume, VENUE_CATALOG } from '../venues/catalog';
 import { VenueIcon } from '../venues/venueIcons';
 import { Badge, Button, Input, Segmented, Select } from '../ui/primitives';
@@ -15,7 +23,7 @@ interface Props {
   aiStatus: AiStatus | null;
   onAiChange: (status: AiStatus) => void;
   /** Which tab opens; the AI sidebar jumps straight to the creds. */
-  initialTab?: 'screener' | 'ai';
+  initialTab?: 'screener' | 'ai' | 'alerts';
 }
 
 const LAYOUTS = [
@@ -63,7 +71,7 @@ export function SettingsDialog({
   onAiChange,
   initialTab = 'screener',
 }: Props) {
-  const [tab, setTab] = useState<'screener' | 'ai'>('screener');
+  const [tab, setTab] = useState<'screener' | 'ai' | 'alerts'>('screener');
   const [draft, setDraft] = useState<Settings>(settings);
   const [aiBase, setAiBase] = useState('');
   const [aiModel, setAiModel] = useState('');
@@ -73,6 +81,12 @@ export function SettingsDialog({
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiNote, setAiNote] = useState<string | null>(null);
+  const [tgStatus, setTgStatus] = useState<TelegramStatus | null>(null);
+  const [tgToken, setTgToken] = useState('');
+  const [tgChatId, setTgChatId] = useState('');
+  const [tgBusy, setTgBusy] = useState(false);
+  const [tgError, setTgError] = useState<string | null>(null);
+  const [tgNote, setTgNote] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) setDraft(settings);
@@ -103,6 +117,28 @@ export function SettingsDialog({
     aiStatus?.transcriptionModel,
     aiStatus?.source,
   ]);
+
+  // Telegram is sidecar-owned and separate from the Settings draft: fetching on
+  // tab open keeps the token field honest about what the sidecar already has.
+  useEffect(() => {
+    if (!open || tab !== 'alerts') return;
+    let cancelled = false;
+    setTgToken('');
+    setTgError(null);
+    setTgNote(null);
+    fetchTelegramStatus()
+      .then((status) => {
+        if (cancelled) return;
+        setTgStatus(status);
+        setTgChatId(status.chatId ?? '');
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) setTgError(cause instanceof Error ? cause.message : String(cause));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, tab]);
 
   const patch = (patch: Partial<Settings>) => setDraft((prev) => ({ ...prev, ...patch }));
 
@@ -151,11 +187,18 @@ export function SettingsDialog({
     }
   };
 
-  /** The footer saves everything: app settings plus a dirty AI form. */
+  /** The footer saves everything: app settings plus a dirty AI or Telegram form. */
   const commit = async () => {
     if (aiDirty && !aiFromEnv) {
       const ok = await saveAi();
       if (!ok) return;
+    }
+    if (tgDirty && !tgFromEnv) {
+      const ok = await saveTelegram();
+      if (!ok) {
+        setTab('alerts');
+        return;
+      }
     }
     onSave(draft);
     onOpenChange(false);
@@ -180,12 +223,75 @@ export function SettingsDialog({
     }
   };
 
+  const tgFromEnv = tgStatus?.source === 'env';
+  /** The footer Save mirrors the Telegram group's Save when its fields moved. */
+  const tgDirty =
+    tgToken.trim().length > 0 ||
+    (tgStatus !== null && tgChatId.trim() !== (tgStatus.chatId ?? ''));
+
+  const saveTelegram = async (): Promise<boolean> => {
+    setTgBusy(true);
+    setTgError(null);
+    setTgNote(null);
+    try {
+      const token = tgToken.trim();
+      const status = await saveTelegramConfig({
+        ...(token ? { token, replaceKey: true } : {}),
+        chatId: tgChatId.trim(),
+      });
+      setTgStatus(status);
+      setTgToken('');
+      setTgNote(
+        status.configured
+          ? 'Saved. New alerts with Telegram enabled will be delivered.'
+          : 'Saved, but Telegram still needs a token and chat id.',
+      );
+      return true;
+    } catch (cause) {
+      setTgError(cause instanceof Error ? cause.message : String(cause));
+      return false;
+    } finally {
+      setTgBusy(false);
+    }
+  };
+
+  const sendTelegramTest = async () => {
+    setTgBusy(true);
+    setTgError(null);
+    setTgNote(null);
+    try {
+      await testTelegram();
+      setTgNote('Test message sent.');
+    } catch (cause) {
+      setTgError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setTgBusy(false);
+    }
+  };
+
+  const clearTelegram = async () => {
+    setTgBusy(true);
+    setTgError(null);
+    setTgNote(null);
+    try {
+      const status = await clearTelegramConfig();
+      setTgStatus(status);
+      setTgChatId('');
+      setTgToken('');
+      setTgNote('Cleared.');
+    } catch (cause) {
+      setTgError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setTgBusy(false);
+    }
+  };
+
   return (
     <Modal
       open={open}
       onOpenChange={onOpenChange}
       title="Settings"
-      description="Screener universe, scan defaults and AI"
+      description="Screener universe, scan defaults, AI and alerts"
       footer={
         <>
           {aiError ? (
@@ -193,10 +299,14 @@ export function SettingsDialog({
               {aiError}
             </span>
           ) : null}
-          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={aiBusy}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={aiBusy || tgBusy}>
             Cancel
           </Button>
-          <Button variant="primary" loading={aiBusy} onClick={() => void commit()}>
+          <Button
+            variant="primary"
+            loading={aiBusy || tgBusy}
+            onClick={() => void commit()}
+          >
             Save
           </Button>
         </>
@@ -208,6 +318,7 @@ export function SettingsDialog({
           options={[
             { value: 'screener', label: 'Screener' },
             { value: 'ai', label: 'AI' },
+            { value: 'alerts', label: 'Alerts' },
           ]}
           onChange={setTab}
         />
@@ -313,7 +424,7 @@ export function SettingsDialog({
           </div>
         </div>
       </div>
-      ) : (
+      ) : tab === 'ai' ? (
       <div>
         <div className="mb-3 flex items-center gap-2">
           <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
@@ -449,6 +560,132 @@ export function SettingsDialog({
           </Button>
           {aiNote ? <span className="text-[11px] text-positive">{aiNote}</span> : null}
           {aiError ? <span className="text-[11px] text-negative">{aiError}</span> : null}
+        </div>
+      </div>
+      ) : (
+      <div>
+        <div className="mb-3 flex items-center gap-2">
+          <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+            Alert channels
+          </span>
+          {tgStatus?.configured ? (
+            <Badge tone="positive">Telegram on</Badge>
+          ) : (
+            <Badge tone="neutral">Telegram off</Badge>
+          )}
+          {tgStatus?.keySet ? <Badge tone="neutral">token saved</Badge> : null}
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <Field
+              label="Sound"
+              hint="Played by every alert whose Sound channel is on; Save applies it"
+            >
+              <div className="flex items-center gap-2">
+                <Select
+                  className="min-w-0 flex-1"
+                  value={draft.alertSound ?? 'beep'}
+                  onChange={(event) =>
+                    patch({ alertSound: event.target.value as AlertSoundId })
+                  }
+                >
+                  {ALERT_SOUNDS.map((sound) => (
+                    <option key={sound.value} value={sound.value}>
+                      {sound.label}
+                    </option>
+                  ))}
+                </Select>
+                <Button
+                  variant="ghost"
+                  onClick={() => playAlertSound(draft.alertSound ?? 'beep')}
+                >
+                  Test
+                </Button>
+              </div>
+            </Field>
+          </div>
+        </div>
+
+        <p className="mt-2 text-[10px] text-muted-foreground/70">
+          One tone for every alert; each rule&apos;s Sound toggle decides whether it
+          plays. Toast and system notifications stay per rule.
+        </p>
+
+        <div className="mt-5 border-t border-border pt-4">
+          <div className="mb-3 flex items-center gap-2">
+            <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+              Telegram
+            </span>
+            {tgStatus?.configured ? (
+              <Badge tone="positive">configured</Badge>
+            ) : (
+              <Badge tone="neutral">not set</Badge>
+            )}
+            {tgStatus?.chatId ? (
+              <span className="truncate text-[10px] text-muted-foreground">
+                chat {tgStatus.chatId}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field
+              label="Bot token"
+              hint={
+                tgStatus?.keySet
+                  ? 'A token is saved; leave this blank to keep it'
+                  : 'From @BotFather'
+              }
+            >
+              <Input
+                type="password"
+                value={tgToken}
+                onChange={(event) => setTgToken(event.target.value)}
+                placeholder={tgStatus?.keySet ? '••••••••' : '123456:ABC…'}
+                autoComplete="off"
+                spellCheck={false}
+                disabled={tgBusy || tgFromEnv}
+              />
+            </Field>
+            <Field label="Chat ID" hint="Numeric id of the chat or channel">
+              <Input
+                value={tgChatId}
+                onChange={(event) => setTgChatId(event.target.value)}
+                placeholder="-100…"
+                spellCheck={false}
+                disabled={tgBusy || tgFromEnv}
+              />
+            </Field>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Button onClick={() => void saveTelegram()} disabled={tgBusy || tgFromEnv}>
+              Save
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => void sendTelegramTest()}
+              disabled={tgBusy || !tgStatus?.configured}
+            >
+              Test message
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => void clearTelegram()}
+              disabled={tgBusy || tgFromEnv || !tgStatus?.configured}
+            >
+              Clear
+            </Button>
+            {tgNote ? <span className="text-[11px] text-positive">{tgNote}</span> : null}
+            {tgError ? <span className="text-[11px] text-negative">{tgError}</span> : null}
+          </div>
+
+          <p className="mt-2 text-[10px] text-muted-foreground/70">
+            {tgFromEnv
+              ? 'TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set in the environment and override these fields.'
+              : 'The sidecar stores the token in your user profile and never sends it back to the window. Saving applies immediately.'}
+          </p>
         </div>
       </div>
       )}

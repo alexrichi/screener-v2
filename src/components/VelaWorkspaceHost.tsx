@@ -47,6 +47,9 @@ import { chartSymbol, spotSymbol } from '../lib/binance';
 import { toast } from 'sonner';
 import type { LayoutApplyReport, LayoutCapture, LayoutPine } from '../lib/layouts';
 import { scanAlertSites, scriptTitle } from '../lib/alertSites';
+import { TRADING_LINE_TYPE } from '../lib/tradingLine';
+import { stripAlertTradingLinesInState } from '../lib/tradingLinePlan';
+import { attachAlertLines, withTradingLineSync } from '../lib/velaAlertLines';
 import { CreateAlertDialog, type AlertDraft } from './CreateAlertDialog';
 import { pushStrategyRun, removeStrategyRun } from '../lib/strategyRuns';
 import { timeframeMs } from '../lib/timeframe';
@@ -273,7 +276,12 @@ function seededStorage(key: string, seed: unknown): WorkspaceStorage {
     },
     set(requested, value) {
       try {
-        localStorage.setItem(requested, stripWorkspaceDocument(value));
+        // Alert lines are a view of the rules, not user drawings: keep them out
+        // of the workspace document so a reload recreates them from the rules.
+        localStorage.setItem(
+          requested,
+          stripWorkspaceDocument(value, stripAlertTradingLinesInState),
+        );
       } catch {
         /* a full store keeps the workspace in memory */
       }
@@ -926,6 +934,7 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
         }
       })();
       wsRef.current = ws;
+      const detachAlertLines = attachAlertLines(ws);
       const detachHistory = attachHistoryScroll(
         ws,
         () => onIndicatorsChangeRef.current?.(),
@@ -1011,7 +1020,10 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
         offMaximized();
         if (activeRef.current) clearMaximizeBridge();
         detachHistory();
+        // Destroy first so the final autosave still sees the alert-line links and
+        // strips those drawings; only then drop the links.
         ws.destroy();
+        detachAlertLines();
         pineEnginesRef.current.clear();
         if (wsRef.current === ws) wsRef.current = null;
       };
@@ -1097,11 +1109,14 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
             const other = ws.cells().find((item) => item.id !== cell.id);
             // Shared preference sets are the user's, not the layout's: leaving
             // them out keeps a layout from rewriting the drawing/timeframe stars.
+            const cleaned = stripAlertTradingLinesInState(
+              stripChartDefaultsInState(ws.getState()),
+            );
             const {
               favorites: _favorites,
               timeframeFavorites: _timeframeFavorites,
               ...state
-            } = stripChartDefaultsInState(ws.getState());
+            } = cleaned;
             return {
               state,
               layout: ws.layout.id,
@@ -1296,6 +1311,7 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
             visible: range ? { from: range.from, to: range.to } : null,
             drawings: cell.chart.drawings
               .all()
+              .filter((drawing) => drawing.type !== TRADING_LINE_TYPE)
               .slice(-20)
               .map((drawing) => ({
                 id: drawing.id,
@@ -1305,21 +1321,25 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
           };
         },
         drawingTools() {
-          return drawingTypes().map((meta) => {
-            const schema = drawingSchema(meta.type);
-            return {
-              type: meta.type,
-              group: meta.group,
-              label: meta.label,
-              min: schema?.min ?? 0,
-              max: schema?.max ?? 0,
-              slots: schema?.slots ?? [],
-            };
-          });
+          return drawingTypes()
+            .filter((meta) => meta.type !== TRADING_LINE_TYPE)
+            .map((meta) => {
+              const schema = drawingSchema(meta.type);
+              return {
+                type: meta.type,
+                group: meta.group,
+                label: meta.label,
+                min: schema?.min ?? 0,
+                max: schema?.max ?? 0,
+                slots: schema?.slots ?? [],
+              };
+            });
         },
         listDrawings() {
           const cell = wsRef.current?.active;
-          return (cell?.chart.drawings.all() ?? []).map(drawingInfoOf);
+          return (cell?.chart.drawings.all() ?? [])
+            .filter((drawing) => drawing.type !== TRADING_LINE_TYPE)
+            .map(drawingInfoOf);
         },
         drawOnChart(requests: DrawingRequest[]): DrawingApplyResult {
           const cell = wsRef.current?.active;
@@ -1327,6 +1347,10 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
           const created: string[] = [];
           const errors: string[] = [];
           for (const request of requests) {
+            if (request.type === TRADING_LINE_TYPE) {
+              errors.push('Trading lines are managed by alerts');
+              continue;
+            }
             const error = validateDrawingRequest(request, drawingSchema(request.type));
             if (error) {
               errors.push(error);
@@ -1350,6 +1374,9 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
           if (!cell) return { ok: false, error: 'No chart is open' };
           const current = cell.chart.drawings.all().find((drawing) => drawing.id === id);
           if (!current) return { ok: false, error: `No drawing "${id}"` };
+          if (current.type === TRADING_LINE_TYPE) {
+            return { ok: false, error: 'Trading lines are managed by alerts' };
+          }
           const next: Partial<SerializedDrawing> = {};
           if (patch.points) {
             const error = validateDrawingRequest(
@@ -1371,18 +1398,23 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
         removeDrawing(id: string) {
           const cell = wsRef.current?.active;
           if (!cell) return { ok: false };
-          if (!cell.chart.drawings.all().some((drawing) => drawing.id === id)) {
-            return { ok: false };
+          const current = cell.chart.drawings.all().find((drawing) => drawing.id === id);
+          if (!current) return { ok: false };
+          if (current.type === TRADING_LINE_TYPE) {
+            return { ok: false, error: 'Trading lines are managed by alerts' };
           }
-          cell.chart.drawings.remove(id);
+          withTradingLineSync(() => cell.chart.drawings.remove(id));
           return { ok: true };
         },
         clearDrawings() {
           const cell = wsRef.current?.active;
           if (!cell) return { removed: 0 };
-          const ids = cell.chart.drawings.all().map((drawing) => drawing.id);
+          const ids = cell.chart.drawings
+            .all()
+            .filter((drawing) => drawing.type !== TRADING_LINE_TYPE)
+            .map((drawing) => drawing.id);
           if (ids.length === 0) return { removed: 0 };
-          cell.chart.drawings.removeMany(ids);
+          withTradingLineSync(() => cell.chart.drawings.removeMany(ids));
           return { removed: ids.length };
         },
         screenshot() {

@@ -16,6 +16,7 @@ import {
   setAlertRuleEnabled,
   subscribeAlerts,
   subscribeAlertRules,
+  updateAlertRule,
 } from '../src/lib/alerts';
 import { MAX_ALERT_RULES } from '../src/lib/alertRules';
 
@@ -65,6 +66,33 @@ function event(n: number, overrides: Record<string, unknown> = {}): Record<strin
     price: 100,
     time: BASE + n,
     receivedAt: BASE + n,
+    ...overrides,
+  };
+}
+
+function priceRulePayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    version: 1,
+    id: 'price-1',
+    kind: 'price',
+    name: 'BTCUSDT.P Crossing 100.0',
+    target: {
+      kind: 'instrument',
+      venue: 'binance',
+      velaSymbol: 'BINANCE:BTCUSDT.P',
+      symbol: 'BTCUSDT.P',
+    },
+    timeframe: '15',
+    price: 100,
+    priceText: '100.0',
+    condition: 'crossing',
+    frequency: 'once',
+    notify: { toast: true, sound: true, system: true, telegram: true },
+    enabled: true,
+    createdAt: 1,
+    updatedAt: 1,
+    lastFiredAt: null,
+    fireCount: 0,
     ...overrides,
   };
 }
@@ -153,5 +181,78 @@ describe('alert store events', () => {
     expect(rule?.fireCount).toBe(1);
     expect(alertEvents().filter((item) => item.id === 'ev-800')).toHaveLength(1);
     removeAlertRule('once-1');
+  });
+});
+
+describe('updateAlertRule', () => {
+  it('updates a price rule in place, preserving runtime fields and order', () => {
+    addAlertRule(
+      priceRulePayload({ id: 'u1', fireCount: 4, lastFiredAt: BASE }),
+    );
+    addAlertRule(priceRulePayload({ id: 'u2' }));
+    let ruleEmits = 0;
+    let eventEmits = 0;
+    const offRules = subscribeAlertRules(() => {
+      ruleEmits += 1;
+    });
+    const offEvents = subscribeAlerts(() => {
+      eventEmits += 1;
+    });
+
+    const updated = updateAlertRule('u1', { price: 101, priceText: '101.0' });
+    expect(updated).not.toBeNull();
+    if (updated?.kind !== 'price') throw new Error('expected a price rule');
+    expect(updated.price).toBe(101);
+    expect(updated.priceText).toBe('101.0');
+    expect(updated.fireCount).toBe(4);
+    expect(updated.lastFiredAt).toBe(BASE);
+    expect(updated.enabled).toBe(true);
+    expect(updated.createdAt).toBe(1);
+    expect(updated.notify).toEqual({
+      toast: true,
+      sound: true,
+      system: true,
+      telegram: true,
+    });
+    expect(alertRules().map((rule) => rule.id)).toEqual(['u2', 'u1']);
+    expect(ruleEmits).toBe(1);
+    expect(eventEmits).toBe(1);
+
+    offRules();
+    offEvents();
+    removeAlertRule('u1');
+    removeAlertRule('u2');
+  });
+
+  it('returns the current object and emits nothing for a no-op', () => {
+    addAlertRule(priceRulePayload({ id: 'noop' }));
+    const current = alertRules().find((rule) => rule.id === 'noop')!;
+    let ruleEmits = 0;
+    let eventEmits = 0;
+    const offRules = subscribeAlertRules(() => {
+      ruleEmits += 1;
+    });
+    const offEvents = subscribeAlerts(() => {
+      eventEmits += 1;
+    });
+
+    expect(updateAlertRule('noop', {})).toBe(current);
+    expect(updateAlertRule('noop', { price: 100, priceText: '100.0' })).toBe(current);
+    expect(alertRules().find((rule) => rule.id === 'noop')).toBe(current);
+    expect(ruleEmits).toBe(0);
+    expect(eventEmits).toBe(0);
+
+    offRules();
+    offEvents();
+    removeAlertRule('noop');
+  });
+
+  it('rejects an invalid level and leaves the store unchanged', () => {
+    addAlertRule(priceRulePayload({ id: 'bad' }));
+    const current = alertRules().find((rule) => rule.id === 'bad')!;
+    expect(updateAlertRule('bad', { price: 0 })).toBeNull();
+    expect(alertRules().find((rule) => rule.id === 'bad')).toBe(current);
+    expect(updateAlertRule('missing', { price: 101 })).toBeNull();
+    removeAlertRule('bad');
   });
 });

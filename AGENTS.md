@@ -819,7 +819,31 @@ forming-bar update evaluates all levels with `close`,
 direction per bar, and `every-time` re-arms after the price returns to the other
 side. The last rule removed unsubscribes the stream. Price rules share the same
 history, badges and notification path; they do not compile a Pine script and do
-not use `newlyEnabled` / `lastEvaluated`, which stay chart-rule bookkeeping. The
+not use `newlyEnabled` / `lastEvaluated`, which stay chart-rule bookkeeping.
+Price alerts also draw an app-owned `screener.tradeline` custom drawing
+(`lib/tradingLine.ts`, registered with `defineDrawing`) on every chart cell
+whose symbol matches: a full-width 1 px dashed level with a Vela Pro-style pill
+(bell, formatted price, condition, X). Its `props` carry `kind`, `refId`,
+`name`, `condition` and `color`, so the line is self-describing; `kind` is the
+shared seam for future order/position level lines (one drawing per level).
+`lib/velaAlertLines.ts` reconciles by `refId` after every rules change, cell
+activation, symbol switch and `drawing:replaced`; the alert lines are stripped
+from the autosaved workspace document and captured layouts by type/kind
+(`stripAlertTradingLinesInState`), so a reload recreates them from the rules.
+Dragging writes the raw price and formatted `priceText` into the rule (the
+name and pill text do not change), so a drag is one undo step. The full-width
+line is inert (`hit:false`); only the pill and its X are hit-tested, so an
+active chart keeps its own hover, click and pan across the line. A click on the
+pill opens `PriceAlertDialog` in edit mode; its X deletes the rule (the pill
+click also records one inert undo step because Vela has no non-editing click
+seam). Deleting the drawing removes the rule; paused rules and other-symbol
+cells hide the line. Undo/redo emits only `drawing:history`: the chart wins,
+the rule follows the line, and no line is written in that pass. The AI drawing
+tools filter `screener.tradeline` out (list, tools, draw, update and remove;
+clear leaves trading lines), and old blue alert `hline`s are removed once when
+their rule name matches. The Alerts panel's
+pencil on a price rule opens `PriceAlertDialog` in edit mode and saves through
+`updateAlertRule` (id, kind, createdAt, `fireCount` and `enabled` survive). The
 runner is a process-owned `AlertService`
 (`sidecar/alerts.ts`), created once at boot and never disposed on a socket
 close, so jobs keep running between renderer connections and survive a sidecar
@@ -857,6 +881,18 @@ all three call `lib/alertTarget.resolveAlertChart` through the `openAlertChart`
 bridge `App` registers with `setAlertOpenHandler`. An open tab whose active
 symbol matches is activated, otherwise a new tab opens with the rule's chart
 timeframe (the stored one, not the 1m stream). The store stays React-free.
+Telegram is a sidecar-delivered channel beside the renderer's toast, sound and
+system notifications: a rule carries `notify.telegram`, and on fire
+`sidecar/telegram.ts` formats an HTML message (symbol, the timeframe that fired,
+rule and site, message, price) and sends it through a serialized queue (~1 s gap,
+one 429 retry). The bot token lives in `%APPDATA%\screener-v2\telegram.json`
+(mode 0600, `TELEGRAM_CONFIG_FILE` override) or in `TELEGRAM_BOT_TOKEN` +
+`TELEGRAM_CHAT_ID`; env wins and locks the config route. The status route only
+reports `keySet` and `chatId`, never the token. Mutating sidecar routes require
+`content-type: application/json`, so a hostile page cannot post a cross-origin
+simple request to the loopback config. Settings → Alerts holds the Telegram form
+and the global alert tone (`Settings.alertSound`, presets in `lib/alertSound.ts`);
+a rule's own Sound toggle plays that tone.
 `pine-engine` raises `alert()`/`alertcondition()` on the
 current bar only, once per bar per call site. Do not read Vela's private alert
 list, add a second bell, or move alerts back into the per-tab workspace document.

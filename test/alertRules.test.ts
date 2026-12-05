@@ -46,7 +46,7 @@ describe('parseAlertRule', () => {
     expect(rule!.name).toHaveLength(120);
     if (rule!.kind !== 'chart') throw new Error('expected a chart rule');
     expect(rule!.indicatorTitle).toHaveLength(120);
-    expect(rule!.notify).toEqual({ toast: true, sound: false, system: false });
+    expect(rule!.notify).toEqual({ toast: true, sound: false, system: false, telegram: false });
     expect(rule!.lastFiredAt).toBeNull();
     expect(rule!.fireCount).toBe(0);
   });
@@ -178,5 +178,22 @@ describe('runnerRules', () => {
     expect(rule).not.toBeNull();
     const runner = runnerRules([rule!]);
     expect(runner[0]!.targets).toEqual(['BINANCE:BTCUSDT.P']);
+  });
+});
+describe('telegram channel', () => {
+  it('defaults to off for rules saved before the channel existed', () => {
+    const chart = parseAlertRule(rulePayload());
+    const price = parseAlertRule(pricePayload());
+    expect(chart!.notify.telegram).toBe(false);
+    expect(price!.notify.telegram).toBe(false);
+  });
+
+  it('keeps an enabled telegram channel through the runner form', () => {
+    const payload = rulePayload({
+      notify: { toast: true, sound: true, system: true, telegram: true },
+      targets: ['BINANCE:BTCUSDT.P'],
+    });
+    const [rule] = parseRunnerRules([payload]);
+    expect(rule!.notify.telegram).toBe(true);
   });
 });

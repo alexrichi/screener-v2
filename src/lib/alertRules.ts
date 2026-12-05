@@ -82,6 +82,7 @@ export function parseAlertRule(value: unknown): AlertRule | null {
     toast: notify.toast === true,
     sound: notify.sound === true,
     system: notify.system === true,
+    telegram: notify.telegram === true,
   };
   const common = {
     version: 1 as const,

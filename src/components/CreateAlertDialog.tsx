@@ -61,6 +61,7 @@ export function CreateAlertDialog({
     toast: true,
     sound: true,
     system: true,
+    telegram: false,
   });
   const [error, setError] = useState<string | null>(null);
   const [lastDraft, setLastDraft] = useState<AlertDraft | null>(null);
@@ -79,7 +80,7 @@ export function CreateAlertDialog({
     setNameTouched(false);
     setChoice(initial);
     setFrequency('once-per-bar-close');
-    setNotify({ toast: true, sound: true, system: true });
+    setNotify({ toast: true, sound: true, system: true, telegram: false });
     setError(null);
   }
 
@@ -222,6 +223,7 @@ export function CreateAlertDialog({
                 ['toast', 'In-app toast'],
                 ['sound', 'Sound'],
                 ['system', 'System notification'],
+                ['telegram', 'Telegram'],
               ] as const
             ).map(([key, label]) => (
               <label key={key} className="flex items-center gap-2 text-foreground">

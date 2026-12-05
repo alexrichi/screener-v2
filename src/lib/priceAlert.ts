@@ -34,6 +34,28 @@ export const PRICE_ALERT_FREQUENCIES: ReadonlyArray<{
   { value: 'every-time', label: 'Every time' },
 ];
 
+/** Decimal places of a price tick, matching the axis width. */
+export function tickDecimals(mintick: number | undefined): number {
+  if (!mintick || !Number.isFinite(mintick) || mintick <= 0) return 2;
+  const text = mintick.toFixed(12).replace(/0+$/, '').replace(/\.$/, '');
+  const dot = text.indexOf('.');
+  return dot < 0 ? 0 : Math.min(8, text.length - dot - 1);
+}
+
+/** Decimals shown by a display price (`61 733.2` -> 1, `61733` -> 0). */
+export function priceDecimals(priceText: string): number {
+  const text = priceText.replace(/[\s,]/g, '');
+  const dot = text.lastIndexOf('.');
+  if (dot < 0) return 0;
+  const digits = text.slice(dot + 1).replace(/\D/g, '');
+  return Math.min(8, digits.length);
+}
+
+/** A typed price with grouping stripped; garbage becomes `NaN`. */
+export function parsePriceInput(value: string): number {
+  return Number(value.replace(/[\s,]/g, ''));
+}
+
 export function priceConditionLabel(condition: AlertPriceCondition): string {
   return (
     PRICE_ALERT_CONDITIONS.find((entry) => entry.value === condition)?.label ?? 'Crossing'

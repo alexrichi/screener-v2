@@ -101,7 +101,11 @@ export interface AlertNotificationPrefs {
   toast: boolean;
   sound: boolean;
   system: boolean;
+  telegram: boolean;
 }
+
+/** Global alert tone, played when a rule's own sound toggle is on. */
+export type AlertSoundId = 'beep' | 'chime' | 'bell' | 'none';
 
 interface AlertRuleBase {
   version: 1;
@@ -347,6 +351,8 @@ export interface Settings {
   metricsTimeframe?: string;
   rvolDays?: number;
   rsiPeriod?: number;
+  /** Tone for every rule whose own sound toggle is on. */
+  alertSound?: AlertSoundId;
 }
 
 export interface ScanRequest {

@@ -23,7 +23,7 @@ function priceRule(overrides: Partial<PriceAlertRule> = {}): PriceAlertRule {
     priceText: '61 000',
     condition: 'crossing',
     frequency: 'once',
-    notify: { toast: true, sound: false, system: false },
+    notify: { toast: true, sound: false, system: false, telegram: false },
     enabled: true,
     createdAt: 1,
     updatedAt: 1,

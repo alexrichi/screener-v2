@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from 'react';
-import { Bell, BellOff, Trash2 } from 'lucide-react';
+import { Bell, BellOff, Pencil, Trash2 } from 'lucide-react';
 import {
   alertEvents,
   alertRules,
@@ -12,7 +12,7 @@ import {
   setAlertRuleEnabled,
   subscribeAlerts,
 } from '../lib/alerts';
-import type { AlertEvent } from '../types';
+import type { AlertEvent, PriceAlertRule } from '../types';
 import { priceConditionLabel } from '../lib/priceAlert';
 import { timeframeLabel } from '../lib/timeframe';
 
@@ -63,7 +63,11 @@ function AlertRow({ alert }: { alert: AlertEvent }) {
 }
 
 /** The app's global alert history and the chart alerts armed to run without a chart. */
-export function AlertsPanel() {
+export function AlertsPanel({
+  onEditPriceAlert,
+}: {
+  onEditPriceAlert?: (rule: PriceAlertRule) => void;
+}) {
   useSyncExternalStore(subscribeAlerts, alertsVersion, alertsVersion);
   const rules = alertRules();
   const events = alertEvents();
@@ -151,6 +155,17 @@ export function AlertsPanel() {
                     <span className="min-w-0 flex-1 truncate font-medium text-foreground">
                       {rule.name}
                     </span>
+                    {rule.kind === 'price' && onEditPriceAlert ? (
+                      <button
+                        type="button"
+                        title="Edit alert"
+                        aria-label="Edit alert"
+                        onClick={() => onEditPriceAlert(rule)}
+                        className="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+                      >
+                        <Pencil className="size-3" />
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       title="Delete alert"

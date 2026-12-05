@@ -6,6 +6,7 @@ import {
   type PriceStyle,
   type VelaTheme,
 } from '@luxalgo/vela';
+
 import { velaDarkTheme, velaLightTheme } from './velaTheme';
 
 /**
@@ -67,12 +68,20 @@ export function stripChartDefaultsInState<T>(state: T): T {
   return { ...state, charts } as T;
 }
 
-/** The storage form of a workspace document, with every chart config reduced. */
-export function stripWorkspaceDocument(raw: string): string {
+/**
+ * The storage form of a workspace document, with every chart config reduced and
+ * an optional host transform (alert trading lines, for example) applied. One
+ * parse and one stringify.
+ */
+export function stripWorkspaceDocument(
+  raw: string,
+  transform?: (state: unknown) => unknown,
+): string {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!isObject(parsed)) return raw;
-    return JSON.stringify(stripChartDefaultsInState(parsed));
+    const stripped = stripChartDefaultsInState(parsed);
+    return JSON.stringify(transform ? transform(stripped) : stripped);
   } catch {
     return raw;
   }
