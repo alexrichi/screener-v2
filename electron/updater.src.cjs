@@ -31,7 +31,12 @@ async function installUpdate(mainWindow) {
       mainWindow && !mainWindow.isDestroyed()
         ? await dialog.showMessageBox(mainWindow, options)
         : await dialog.showMessageBox(options);
-    if (response === 0) autoUpdater.quitAndInstall();
+    if (response === 0) {
+      // Silent + force-run: the assisted NSIS installer only launches the app
+      // after an update when both flags are set (installSection.nsh), so a
+      // non-silent quitAndInstall() would stop at the finish page.
+      autoUpdater.quitAndInstall(true, true);
+    }
   } catch (error) {
     console.error('[updater] install failed:', error);
   } finally {

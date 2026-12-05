@@ -151,7 +151,8 @@ The script passes `--publish never`; nothing is uploaded.
   match the uploaded installer.
 - The download happens in the background. A title bar button appears when it is
   ready; clicking it asks before restarting because scan results and alerts are
-  session-only. If the user chooses later, the update installs on quit.
+  session-only. `Restart and update` installs silently and relaunches the app;
+  if the user chooses later, the update installs on quit without starting again.
 - The repository is public, so releases are read anonymously. Making it private
   would break updates for existing installs.
 - Builds are unsigned: SmartScreen may warn. `publisherName` must stay unset
