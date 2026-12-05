@@ -18,7 +18,7 @@
     "electron:updater": "node electron/build-updater.mjs",
     "electron:assets": "npm run build && npm run sidecar:build && npm run electron:updater",
     "electron:start": "npm run electron:assets && electron .",
-    "electron:pack": "npm run electron:assets && electron-builder --win dir",
+    "electron:pack": "npm run electron:assets && node scripts/pack-app.mjs",
     "electron:dist": "npm run electron:assets && electron-builder --win nsis --publish never",
     "library:catalog": "node scripts/build-library-catalog.mjs"
   },
