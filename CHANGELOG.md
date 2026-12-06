@@ -4,7 +4,7 @@ The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
 ## 0.4.6 - 2026-12-06
-Commit: pending
+Commit: 65b993e
 
 - Settings → Updates: release notes, automatic update checks every 10 minutes,
   install on quit, and a Check now that stays available and reports the result
