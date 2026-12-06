@@ -1,3 +1,5 @@
+import type { AlertInputValues, ChartAlertRule, VenueId } from '../types';
+
 /** Alert entry points statically detectable in a Pine source. */
 export interface AlertSiteScan {
   /** `alertcondition(..., title = "...")` titles, in source order. */
@@ -6,6 +8,20 @@ export interface AlertSiteScan {
   hasAlert: boolean;
   /** `alertcondition` calls without a static title — they cannot be selected. */
   untitled: number;
+}
+
+/** What the alert dialog needs to describe the script and its chart. */
+export interface AlertDraft {
+  source: string;
+  indicatorTitle: string;
+  symbol: string;
+  timeframe: string;
+  venue: VenueId;
+  velaSymbol: string;
+  sites: string[];
+  hasAlert: boolean;
+  untitled: number;
+  inputs: AlertInputValues;
 }
 
 /** Remove `//` and `/* ... *\/` comments while keeping string literals intact. */
@@ -197,6 +213,23 @@ export function scanAlertSites(source: string): AlertSiteScan {
     at = open + body.length + 2;
   }
   return { conditions, hasAlert: callStart(code, 'alert', 0) >= 0, untitled };
+}
+
+/** The draft for an armed rule, rebuilt from its stored script snapshot. */
+export function alertDraftFromRule(rule: ChartAlertRule): AlertDraft {
+  const scan = scanAlertSites(rule.script);
+  return {
+    source: rule.script,
+    indicatorTitle: rule.indicatorTitle,
+    symbol: rule.target.symbol,
+    timeframe: rule.timeframe,
+    venue: rule.target.venue,
+    velaSymbol: rule.target.velaSymbol,
+    sites: scan.conditions,
+    hasAlert: scan.hasAlert,
+    untitled: scan.untitled,
+    inputs: rule.inputs,
+  };
 }
 
 /** The declared indicator/strategy title, when it is a static string. */

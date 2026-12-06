@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Toaster, toast } from 'sonner';
 import type {
   AlertEvent,
+  ChartAlertRule,
   IndicatorRow,
   PineInputValues,
   PlotColumn,
@@ -24,6 +25,7 @@ import { AlertsPanel } from './components/AlertsPanel';
 import { OrderFlowPanel } from './components/OrderFlowPanel';
 import { PinePanel } from './components/PinePanel';
 import { PriceAlertDialog } from './components/PriceAlertDialog';
+import { CreateAlertDialog } from './components/CreateAlertDialog';
 import { ScreenerTable } from './components/ScreenerTable';
 import { SettingsDialog } from './components/SettingsDialog';
 import { LayoutsDialog } from './components/LayoutsDialog';
@@ -430,6 +432,7 @@ export default function App() {
   const [indicatorOpen, setIndicatorOpen] = useState(false);
   const [priceAlertSeed, setPriceAlertSeed] = useState<PriceAlertSeed | null>(null);
   const [priceAlertEdit, setPriceAlertEdit] = useState<PriceAlertRule | null>(null);
+  const [chartAlertEdit, setChartAlertEdit] = useState<ChartAlertRule | null>(null);
   const [indicatorRows, setIndicatorRows] = useState<IndicatorRow[]>([]);
   const [indicatorPrefs, setIndicatorPrefs] = usePersistedState<PickerPrefs>(
     PICKER_PREFS_KEY,
@@ -2513,6 +2516,7 @@ export default function App() {
                   setPriceAlertSeed(null);
                   setPriceAlertEdit(rule);
                 }}
+                onEditChartAlert={(rule) => setChartAlertEdit(rule)}
               />
             ),
             orderflow: <OrderFlowPanel symbol={activeTab?.symbol ?? ''} />,
@@ -2742,6 +2746,12 @@ export default function App() {
           setPriceAlertSeed(null);
           setPriceAlertEdit(null);
         }}
+      />
+
+      <CreateAlertDialog
+        draft={null}
+        editRule={chartAlertEdit}
+        onClose={() => setChartAlertEdit(null)}
       />
 
       <SettingsDialog

@@ -92,7 +92,8 @@ pane, a working scan, or a persisted layout.
 src/
   App.tsx                         composition root; persisted app state and scan orchestration
   components/
-    AppHeader.tsx                 brand, workspace tabs, "+" picker, status
+    AppHeader.tsx                 brand, workspace tabs, "+" picker, status, refresh,
+                                  theme and app settings
     AiSidebar.tsx                 left AI sidebar: assistant-ui chat, history, attachments,
                                   dictation
     AiChatHistory.tsx             chat history: search, date groups, inline rename, delete
@@ -843,7 +844,11 @@ tools filter `screener.tradeline` out (list, tools, draw, update and remove;
 clear leaves trading lines), and old blue alert `hline`s are removed once when
 their rule name matches. The Alerts panel's
 pencil on a price rule opens `PriceAlertDialog` in edit mode and saves through
-`updateAlertRule` (id, kind, createdAt, `fireCount` and `enabled` survive). The
+`updateAlertRule` (id, kind, createdAt, `fireCount` and `enabled` survive). A chart
+rule's pencil opens `CreateAlertDialog` in edit mode for its name, watched site,
+frequency and channels; the stored script, inputs, symbol and timeframe stay
+frozen. Each rule card's `Active` / `Paused` pill is its pause switch
+(`setAlertRuleEnabled`), so a paused rule stays listed and can be resumed. The
 runner is a process-owned `AlertService`
 (`sidecar/alerts.ts`), created once at boot and never disposed on a socket
 close, so jobs keep running between renderer connections and survive a sidecar

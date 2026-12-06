@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { scanAlertSites, scriptTitle } from '../src/lib/alertSites';
+import { alertDraftFromRule, scanAlertSites, scriptTitle } from '../src/lib/alertSites';
+import type { ChartAlertRule } from '../src/types';
 
 describe('scanAlertSites', () => {
   it('reads positional and named titles in source order', () => {
@@ -45,6 +46,49 @@ alertcondition(ta.crossunder(fast, slow), title = cond ? "A" : "B")
       'indicator("a")\nalertcondition(close > open, "Dup")\nalertcondition(close < open, "Dup")\n',
     );
     expect(scan.conditions).toEqual(['Dup']);
+  });
+});
+
+describe('alertDraftFromRule', () => {
+  it('rebuilds the dialog draft from the stored script snapshot', () => {
+    const script = 'indicator("Demo")\nalertcondition(close > open, "Bull")\nalert("x")\n';
+    const rule: ChartAlertRule = {
+      version: 1,
+      id: 'alert-1',
+      kind: 'chart',
+      name: 'BTC Bull',
+      target: {
+        kind: 'instrument',
+        venue: 'binance',
+        velaSymbol: 'BINANCE:BTCUSDT.P',
+        symbol: 'BTCUSDT.P',
+      },
+      timeframe: '15',
+      notify: { toast: true, sound: true, system: true, telegram: false },
+      enabled: true,
+      createdAt: 1,
+      updatedAt: 2,
+      lastFiredAt: null,
+      fireCount: 0,
+      script,
+      inputs: { length: 14 },
+      sites: ['Bull'],
+      includeAlert: false,
+      frequency: 'once-per-bar-close',
+      indicatorTitle: 'Demo',
+    };
+    expect(alertDraftFromRule(rule)).toEqual({
+      source: script,
+      indicatorTitle: 'Demo',
+      symbol: 'BTCUSDT.P',
+      timeframe: '15',
+      venue: 'binance',
+      velaSymbol: 'BINANCE:BTCUSDT.P',
+      sites: ['Bull'],
+      hasAlert: true,
+      untitled: 0,
+      inputs: { length: 14 },
+    });
   });
 });
 

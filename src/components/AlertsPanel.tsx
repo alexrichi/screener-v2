@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from 'react';
-import { Bell, BellOff, Pencil, Trash2 } from 'lucide-react';
+import { Bell, BellOff, Pause, Pencil, Play, Trash2 } from 'lucide-react';
 import {
   alertEvents,
   alertRules,
@@ -12,7 +12,7 @@ import {
   setAlertRuleEnabled,
   subscribeAlerts,
 } from '../lib/alerts';
-import type { AlertEvent, PriceAlertRule } from '../types';
+import type { AlertEvent, ChartAlertRule, PriceAlertRule } from '../types';
 import { priceConditionLabel } from '../lib/priceAlert';
 import { timeframeLabel } from '../lib/timeframe';
 
@@ -65,8 +65,10 @@ function AlertRow({ alert }: { alert: AlertEvent }) {
 /** The app's global alert history and the chart alerts armed to run without a chart. */
 export function AlertsPanel({
   onEditPriceAlert,
+  onEditChartAlert,
 }: {
   onEditPriceAlert?: (rule: PriceAlertRule) => void;
+  onEditChartAlert?: (rule: ChartAlertRule) => void;
 }) {
   useSyncExternalStore(subscribeAlerts, alertsVersion, alertsVersion);
   const rules = alertRules();
@@ -145,22 +147,37 @@ export function AlertsPanel({
               {rules.map((rule) => (
                 <li key={rule.id} className="px-2 py-2">
                   <div className="flex items-center gap-1.5 text-[11px]">
-                    <input
-                      type="checkbox"
-                      checked={rule.enabled}
-                      onChange={(event) => setAlertRuleEnabled(rule.id, event.target.checked)}
+                    <button
+                      type="button"
                       title={rule.enabled ? 'Pause alert' : 'Resume alert'}
-                      className="size-3.5 shrink-0 accent-primary"
-                    />
+                      aria-label={rule.enabled ? 'Pause alert' : 'Resume alert'}
+                      aria-pressed={!rule.enabled}
+                      onClick={() => setAlertRuleEnabled(rule.id, !rule.enabled)}
+                      className={`inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 text-[9px] font-medium ${
+                        rule.enabled
+                          ? 'bg-positive/15 text-positive hover:bg-positive/25'
+                          : 'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground'
+                      }`}
+                    >
+                      {rule.enabled ? (
+                        <Pause className="size-2.5" />
+                      ) : (
+                        <Play className="size-2.5" />
+                      )}
+                      {rule.enabled ? 'Active' : 'Paused'}
+                    </button>
                     <span className="min-w-0 flex-1 truncate font-medium text-foreground">
                       {rule.name}
                     </span>
-                    {rule.kind === 'price' && onEditPriceAlert ? (
+                    {(rule.kind === 'price' ? onEditPriceAlert : onEditChartAlert) ? (
                       <button
                         type="button"
                         title="Edit alert"
                         aria-label="Edit alert"
-                        onClick={() => onEditPriceAlert(rule)}
+                        onClick={() => {
+                          if (rule.kind === 'price') onEditPriceAlert?.(rule);
+                          else onEditChartAlert?.(rule);
+                        }}
                         className="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
                       >
                         <Pencil className="size-3" />

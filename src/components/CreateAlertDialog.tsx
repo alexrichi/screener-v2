@@ -1,29 +1,16 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Bell } from 'lucide-react';
 import type {
   AlertFrequency,
-  AlertInputValues,
   AlertNotificationPrefs,
-  VenueId,
+  ChartAlertRule,
 } from '../types';
-import { addAlertRule } from '../lib/alerts';
+import { addAlertRule, updateAlertRule } from '../lib/alerts';
+import { alertDraftFromRule, type AlertDraft } from '../lib/alertSites';
 import { spotSymbol } from '../lib/binance';
 import { timeframeLabel } from '../lib/timeframe';
 import { Modal } from '../ui/overlays';
 import { Button, Segmented, Select } from '../ui/primitives';
-
-export interface AlertDraft {
-  source: string;
-  indicatorTitle: string;
-  symbol: string;
-  timeframe: string;
-  venue: VenueId;
-  velaSymbol: string;
-  sites: string[];
-  hasAlert: boolean;
-  untitled: number;
-  inputs: AlertInputValues;
-}
 
 const CONDITION_PREFIX = 'condition:';
 const ANY_ALERT = 'alert';
@@ -48,9 +35,11 @@ const checkboxClass = 'size-3.5 shrink-0 accent-primary';
 
 export function CreateAlertDialog({
   draft,
+  editRule,
   onClose,
 }: {
   draft: AlertDraft | null;
+  editRule?: ChartAlertRule | null;
   onClose: () => void;
 }) {
   const [name, setName] = useState('');
@@ -66,55 +55,92 @@ export function CreateAlertDialog({
   const [error, setError] = useState<string | null>(null);
   const [lastDraft, setLastDraft] = useState<AlertDraft | null>(null);
 
+  const edit = editRule ?? null;
+  const editDraft = useMemo(() => (edit ? alertDraftFromRule(edit) : null), [edit]);
+  const active = editDraft ?? draft;
+
   // The dialog is remounted by key when a new draft arrives; seed once.
-  if (draft !== lastDraft) {
-    setLastDraft(draft);
-    const initial = draft
-      ? draft.sites.length > 0
-        ? choiceValue(draft.sites[0]!)
-        : draft.hasAlert
+  if (active !== lastDraft) {
+    setLastDraft(active);
+    if (edit) {
+      setName(edit.name);
+      setNameTouched(true);
+      setChoice(
+        edit.includeAlert
           ? ANY_ALERT
-          : ''
-      : '';
-    setName(draft && initial ? defaultName(draft.symbol, initial) : '');
-    setNameTouched(false);
-    setChoice(initial);
-    setFrequency('once-per-bar-close');
-    setNotify({ toast: true, sound: true, system: true, telegram: false });
+          : edit.sites[0]
+            ? choiceValue(edit.sites[0])
+            : active && active.sites[0]
+              ? choiceValue(active.sites[0])
+              : '',
+      );
+      setFrequency(edit.frequency);
+      setNotify({ ...edit.notify });
+    } else {
+      const initial = active
+        ? active.sites.length > 0
+          ? choiceValue(active.sites[0]!)
+          : active.hasAlert
+            ? ANY_ALERT
+            : ''
+        : '';
+      setName(active && initial ? defaultName(active.symbol, initial) : '');
+      setNameTouched(false);
+      setChoice(initial);
+      setFrequency('once-per-bar-close');
+      setNotify({ toast: true, sound: true, system: true, telegram: false });
+    }
     setError(null);
   }
 
   const pick = (value: string) => {
     setChoice(value);
-    if (!nameTouched && draft) setName(defaultName(draft.symbol, value));
+    if (!nameTouched && active) setName(defaultName(active.symbol, value));
   };
 
-  const create = () => {
-    if (!draft) return;
+  const submit = () => {
+    if (!active) return;
     if (!choice) {
       setError('This script has no selectable alert condition.');
       return;
     }
     const includeAlert = choice === ANY_ALERT;
+    const sites = includeAlert ? [] : [choice.slice(CONDITION_PREFIX.length)];
+    const ruleName = name.trim() || defaultName(active.symbol, choice);
+    if (edit) {
+      const updated = updateAlertRule(edit.id, {
+        name: ruleName,
+        sites,
+        includeAlert,
+        frequency,
+        notify,
+      });
+      if (!updated) {
+        setError('The alert could not be saved. Remove an old alert and try again.');
+        return;
+      }
+      onClose();
+      return;
+    }
     const rule = addAlertRule({
       version: 1,
       id: newId(),
       kind: 'chart',
-      name: name.trim() || defaultName(draft.symbol, choice),
+      name: ruleName,
       target: {
         kind: 'instrument',
-        venue: draft.venue,
-        velaSymbol: draft.velaSymbol,
-        symbol: draft.symbol,
+        venue: active.venue,
+        velaSymbol: active.velaSymbol,
+        symbol: active.symbol,
       },
-      timeframe: draft.timeframe,
-      script: draft.source,
-      inputs: draft.inputs,
-      sites: includeAlert ? [] : [choice.slice(CONDITION_PREFIX.length)],
+      timeframe: active.timeframe,
+      script: active.source,
+      inputs: active.inputs,
+      sites,
       includeAlert,
       frequency,
       notify,
-      indicatorTitle: draft.indicatorTitle,
+      indicatorTitle: active.indicatorTitle,
       enabled: true,
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -130,14 +156,14 @@ export function CreateAlertDialog({
 
   return (
     <Modal
-      open={draft !== null}
+      open={active !== null}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title={draft ? `Alert on ${draft.indicatorTitle}` : 'Create alert'}
+      title={edit ? 'Edit alert' : active ? `Alert on ${active.indicatorTitle}` : 'Create alert'}
       description={
-        draft
-          ? `${draft.velaSymbol} · ${timeframeLabel(draft.timeframe)} · runs without the chart`
+        active
+          ? `${active.velaSymbol} · ${timeframeLabel(active.timeframe)} · runs without the chart`
           : undefined
       }
       footer={
@@ -145,31 +171,31 @@ export function CreateAlertDialog({
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={create}>
+          <Button onClick={submit}>
             <Bell className="size-3.5" />
-            Create alert
+            {edit ? 'Save changes' : 'Create alert'}
           </Button>
         </>
       }
     >
-      {draft ? (
+      {active ? (
         <div className="flex flex-col gap-4 text-[12px]">
           <p className="text-[11px] text-muted-foreground">
-            On <span className="font-mono text-foreground">{draft.velaSymbol}</span> ·{' '}
-            {timeframeLabel(draft.timeframe)}
+            On <span className="font-mono text-foreground">{active.velaSymbol}</span> ·{' '}
+            {timeframeLabel(active.timeframe)}
           </p>
 
           <div className="flex flex-col gap-1">
             <label className="flex flex-col gap-1">
               <span className="text-[11px] text-muted-foreground">Watch</span>
-              {draft.sites.length > 0 || draft.hasAlert ? (
+              {active.sites.length > 0 || active.hasAlert ? (
                 <Select value={choice} onChange={(event) => pick(event.target.value)}>
-                  {draft.sites.map((site) => (
+                  {active.sites.map((site) => (
                     <option key={site} value={choiceValue(site)}>
                       {site}
                     </option>
                   ))}
-                  {draft.hasAlert ? <option value={ANY_ALERT}>Any alert() call</option> : null}
+                  {active.hasAlert ? <option value={ANY_ALERT}>Any alert() call</option> : null}
                 </Select>
               ) : (
                 <p className="text-[11px] text-negative">
@@ -180,10 +206,10 @@ export function CreateAlertDialog({
             <p className="text-[11px] text-muted-foreground">
               Fires whenever the script&apos;s own condition is met, as its author wrote it.
             </p>
-            {draft.untitled > 0 ? (
+            {active.untitled > 0 ? (
               <p className="text-[11px] text-muted-foreground">
-                {draft.untitled} alertcondition call
-                {draft.untitled === 1 ? '' : 's'} without a static title cannot be selected.
+                {active.untitled} alertcondition call
+                {active.untitled === 1 ? '' : 's'} without a static title cannot be selected.
               </p>
             ) : null}
           </div>
@@ -211,7 +237,7 @@ export function CreateAlertDialog({
                 setName(event.target.value);
                 setNameTouched(true);
               }}
-              placeholder={choice ? defaultName(draft.symbol, choice) : ''}
+              placeholder={choice ? defaultName(active.symbol, choice) : ''}
               className="h-8 rounded-md border border-border bg-background px-2 text-[12px] text-foreground outline-none focus:border-primary"
             />
           </label>

@@ -46,11 +46,11 @@ import type {
 import { chartSymbol, spotSymbol } from '../lib/binance';
 import { toast } from 'sonner';
 import type { LayoutApplyReport, LayoutCapture, LayoutPine } from '../lib/layouts';
-import { scanAlertSites, scriptTitle } from '../lib/alertSites';
+import { scanAlertSites, scriptTitle, type AlertDraft } from '../lib/alertSites';
 import { TRADING_LINE_TYPE } from '../lib/tradingLine';
 import { stripAlertTradingLinesInState } from '../lib/tradingLinePlan';
 import { attachAlertLines, withTradingLineSync } from '../lib/velaAlertLines';
-import { CreateAlertDialog, type AlertDraft } from './CreateAlertDialog';
+import { CreateAlertDialog } from './CreateAlertDialog';
 import { pushStrategyRun, removeStrategyRun } from '../lib/strategyRuns';
 import { timeframeMs } from '../lib/timeframe';
 import { clearMaximizeBridge, setMaximizeBridge } from '../lib/velaMaximize';
