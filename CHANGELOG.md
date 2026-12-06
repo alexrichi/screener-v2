@@ -4,7 +4,7 @@ The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
 ## 0.4.4 - 2026-12-06
-Commit: pending
+Commit: afd6c68
 
 - Telegram alert delivery. Settings → Alerts stores the bot token and chat id
   in the sidecar (or reads `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`), with a
