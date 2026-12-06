@@ -4,7 +4,7 @@ The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
 ## 0.4.5 - 2026-12-06
-Commit: pending
+Commit: ca55396
 
 - Chart alerts can be edited from the Alerts panel. The pencil opens the same
   dialog for the name, watched condition, frequency and notification channels;
