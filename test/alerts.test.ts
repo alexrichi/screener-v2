@@ -14,6 +14,7 @@ import {
   addAlertRule,
   alertEvents,
   clearAlertLog,
+  defaultNotifyPrefs,
   pushReplayEvents,
   pushRuleEvents,
 } from '../src/lib/alerts';
@@ -277,6 +278,23 @@ function newService(stub: StubHub, streams?: Map<string, BarsStream>): AlertServ
   services.push(service);
   return service;
 }
+
+describe('defaultNotifyPrefs', () => {
+  it('turns Telegram on only when the sidecar is configured', () => {
+    expect(defaultNotifyPrefs()).toEqual({
+      toast: true,
+      sound: true,
+      system: true,
+      telegram: false,
+    });
+    expect(defaultNotifyPrefs(true)).toEqual({
+      toast: true,
+      sound: true,
+      system: true,
+      telegram: true,
+    });
+  });
+});
 
 describe('parseAlertEvents limits', () => {
   it('keeps 100 for live frames and honors the disk cap', () => {

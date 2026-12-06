@@ -1,5 +1,10 @@
 import { toast } from 'sonner';
-import type { AlertEvent, AlertRule, AlertSoundId } from '../types';
+import type {
+  AlertEvent,
+  AlertNotificationPrefs,
+  AlertRule,
+  AlertSoundId,
+} from '../types';
 import { playAlertSound } from './alertSound';
 import {
   MAX_ALERT_RULES,
@@ -18,6 +23,11 @@ interface LogDocument {
   lastReadAt: number;
   /** Replay guard: events received at or before this were already cleared. */
   clearedAt: number;
+}
+
+/** The channels a new alert starts with; Telegram only when the sidecar has it. */
+export function defaultNotifyPrefs(telegram = false): AlertNotificationPrefs {
+  return { toast: true, sound: true, system: true, telegram };
 }
 
 function readJson(key: string): unknown {

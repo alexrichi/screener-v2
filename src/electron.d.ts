@@ -3,9 +3,17 @@ export {};
 declare global {
   /** Latest updater state pushed by electron/updater.src.cjs. */
   interface ScreenerUpdateStatus {
-    state: 'idle' | 'available' | 'downloading' | 'downloaded' | 'error';
+    state: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'error';
     version?: string;
     percent?: number;
+    message?: string;
+    /** False when this build cannot self-update (dev, browser, missing feed). */
+    available: boolean;
+  }
+
+  interface ScreenerUpdatePrefs {
+    autoCheck: boolean;
+    installOnQuit: boolean;
   }
 
   interface Window {
@@ -26,6 +34,11 @@ declare global {
       getUpdateStatus: () => Promise<ScreenerUpdateStatus>;
       onUpdateStatus: (callback: (status: ScreenerUpdateStatus) => void) => void;
       installUpdate: () => void;
+      /** Updater preferences stored by the main process before any window opens. */
+      getUpdatePrefs: () => Promise<ScreenerUpdatePrefs>;
+      setUpdatePrefs: (patch: Partial<ScreenerUpdatePrefs>) => Promise<ScreenerUpdatePrefs>;
+      /** Runs one check now and returns the settled state. */
+      checkForUpdates: () => Promise<ScreenerUpdateStatus>;
       /** Packaged executable mtime as `YYYYMMDDHHMM` UTC; null in dev. */
       buildBuilt: string | null;
     };

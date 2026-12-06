@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import type { AlertSoundId, Settings, VenueId } from '../types';
 import { clearAiConfig, saveAiConfig, type AiStatus } from '../lib/ai/model';
 import { AI_PROVIDERS, presetById, providerIdFor } from '../lib/ai/providers';
 import { ALERT_SOUNDS, playAlertSound } from '../lib/alertSound';
+import {
+  getReleaseNotesEnabled,
+  setReleaseNotesEnabled,
+} from '../lib/releaseNotes';
 import {
   clearTelegramConfig,
   fetchTelegramStatus,
@@ -10,8 +15,17 @@ import {
   testTelegram,
   type TelegramStatus,
 } from '../lib/telegram';
+import {
+  checkForUpdates,
+  installUpdate,
+  setUpdatePrefs,
+  updateAction,
+  useUpdatePrefs,
+  useUpdateStatus,
+} from '../lib/updates';
 import { defaultMinVolume, VENUE_CATALOG } from '../venues/catalog';
 import { VenueIcon } from '../venues/venueIcons';
+import { cn } from '../ui/cn';
 import { Badge, Button, Input, Segmented, Select } from '../ui/primitives';
 import { Modal } from '../ui/overlays';
 
@@ -62,6 +76,61 @@ function Field({
   );
 }
 
+function UpdatesRow({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4 px-3 py-2.5">
+      <div className="min-w-0">
+        <div className="text-[12px] font-medium text-foreground">{title}</div>
+        <p className="mt-0.5 text-[10px] leading-4 text-muted-foreground">{description}</p>
+      </div>
+      <div className="shrink-0">{children}</div>
+    </div>
+  );
+}
+
+function Switch({
+  label,
+  checked,
+  onCheckedChange,
+  disabled = false,
+}: {
+  label: string;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onCheckedChange(!checked)}
+      className={cn(
+        'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors outline-none',
+        'focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-45',
+        checked ? 'border-primary bg-primary' : 'border-border bg-muted',
+      )}
+    >
+      <span
+        className={cn(
+          'size-3.5 rounded-full bg-white shadow-sm ring-1 ring-black/10 transition-transform',
+          checked ? 'translate-x-[18px]' : 'translate-x-0.5',
+        )}
+      />
+    </button>
+  );
+}
+
 export function SettingsDialog({
   open,
   onOpenChange,
@@ -71,7 +140,7 @@ export function SettingsDialog({
   onAiChange,
   initialTab = 'screener',
 }: Props) {
-  const [tab, setTab] = useState<'screener' | 'ai' | 'alerts'>('screener');
+  const [tab, setTab] = useState<'screener' | 'ai' | 'alerts' | 'updates'>('screener');
   const [draft, setDraft] = useState<Settings>(settings);
   const [aiBase, setAiBase] = useState('');
   const [aiModel, setAiModel] = useState('');
@@ -87,10 +156,19 @@ export function SettingsDialog({
   const [tgBusy, setTgBusy] = useState(false);
   const [tgError, setTgError] = useState<string | null>(null);
   const [tgNote, setTgNote] = useState<string | null>(null);
+  const [releaseNotes, setReleaseNotes] = useState(() => getReleaseNotesEnabled());
+  const updateStatus = useUpdateStatus();
+  const updatePrefs = useUpdatePrefs();
+  const update = updateAction(updateStatus);
 
   useEffect(() => {
     if (open) setDraft(settings);
   }, [open, settings]);
+
+  // The What's New dialog can turn release notes off before Settings opens.
+  useEffect(() => {
+    if (open) setReleaseNotes(getReleaseNotesEnabled());
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -291,25 +369,35 @@ export function SettingsDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="Settings"
-      description="Screener universe, scan defaults, AI and alerts"
+      description="Screener universe, scan defaults, AI, alerts and updates"
       footer={
-        <>
-          {aiError ? (
-            <span className="mr-auto max-w-[60%] text-[11px] leading-tight text-negative">
-              {aiError}
-            </span>
-          ) : null}
-          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={aiBusy || tgBusy}>
-            Cancel
+        tab === 'updates' ? (
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            Close
           </Button>
-          <Button
-            variant="primary"
-            loading={aiBusy || tgBusy}
-            onClick={() => void commit()}
-          >
-            Save
-          </Button>
-        </>
+        ) : (
+          <>
+            {aiError ? (
+              <span className="mr-auto max-w-[60%] text-[11px] leading-tight text-negative">
+                {aiError}
+              </span>
+            ) : null}
+            <Button
+              variant="ghost"
+              onClick={() => onOpenChange(false)}
+              disabled={aiBusy || tgBusy}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              loading={aiBusy || tgBusy}
+              onClick={() => void commit()}
+            >
+              Save
+            </Button>
+          </>
+        )
       }
     >
       <div className="mb-4">
@@ -319,6 +407,7 @@ export function SettingsDialog({
             { value: 'screener', label: 'Screener' },
             { value: 'ai', label: 'AI' },
             { value: 'alerts', label: 'Alerts' },
+            { value: 'updates', label: 'Updates' },
           ]}
           onChange={setTab}
         />
@@ -562,7 +651,7 @@ export function SettingsDialog({
           {aiError ? <span className="text-[11px] text-negative">{aiError}</span> : null}
         </div>
       </div>
-      ) : (
+      ) : tab === 'alerts' ? (
       <div>
         <div className="mb-3 flex items-center gap-2">
           <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
@@ -687,6 +776,88 @@ export function SettingsDialog({
               : 'The sidecar stores the token in your user profile and never sends it back to the window. Saving applies immediately.'}
           </p>
         </div>
+      </div>
+      ) : (
+      <div className="grid gap-3">
+        <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
+          <UpdatesRow
+            title="Release notes"
+            description="Show What's New popups after updates"
+          >
+            <Switch
+              label="Release notes"
+              checked={releaseNotes}
+              onCheckedChange={(next) => {
+                setReleaseNotes(next);
+                setReleaseNotesEnabled(next);
+              }}
+            />
+          </UpdatesRow>
+          <UpdatesRow
+            title="Check for updates automatically"
+            description="Check when Screener starts and every 10 minutes while it runs"
+          >
+            <Switch
+              label="Check for updates automatically"
+              checked={updatePrefs.autoCheck}
+              disabled={!updateStatus.available}
+              onCheckedChange={(next) => void setUpdatePrefs({ autoCheck: next })}
+            />
+          </UpdatesRow>
+          <UpdatesRow
+            title="Install updates on quit"
+            description="Automatically install downloaded updates when you quit Screener"
+          >
+            <Switch
+              label="Install updates on quit"
+              checked={updatePrefs.installOnQuit}
+              disabled={!updateStatus.available}
+              onCheckedChange={(next) => void setUpdatePrefs({ installOnQuit: next })}
+            />
+          </UpdatesRow>
+          <UpdatesRow
+            title="Check for updates"
+            description={
+              update.description ?? 'Manually check for updates and install if available'
+            }
+          >
+            <Button
+              variant="secondary"
+              onClick={() => {
+                if (update.run === 'install') {
+                  installUpdate();
+                  return;
+                }
+                void checkForUpdates().then((result) => {
+                  if (!result.available) {
+                    toast.error('Update checks are available in the desktop build.');
+                  } else if (result.state === 'error') {
+                    toast.error(result.message || 'Update check failed.');
+                  } else if (result.state === 'idle') {
+                    toast.success("You're running the latest version of Screener.");
+                  } else if (result.state === 'available' || result.state === 'downloading') {
+                    toast.info(
+                      result.version
+                        ? `Screener ${result.version} is downloading…`
+                        : 'Downloading the update…',
+                    );
+                  } else if (result.state === 'downloaded') {
+                    toast.success(
+                      result.version
+                        ? `Screener ${result.version} is ready to install.`
+                        : 'The update is ready to install.',
+                    );
+                  }
+                });
+              }}
+            >
+              {update.label}
+            </Button>
+          </UpdatesRow>
+        </div>
+        <p className="text-[10px] text-muted-foreground/70">
+          These settings apply immediately.
+        </p>
       </div>
       )}
     </Modal>

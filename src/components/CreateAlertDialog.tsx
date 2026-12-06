@@ -1,13 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bell } from 'lucide-react';
 import type {
   AlertFrequency,
   AlertNotificationPrefs,
   ChartAlertRule,
 } from '../types';
-import { addAlertRule, updateAlertRule } from '../lib/alerts';
+import { addAlertRule, defaultNotifyPrefs, updateAlertRule } from '../lib/alerts';
 import { alertDraftFromRule, type AlertDraft } from '../lib/alertSites';
 import { spotSymbol } from '../lib/binance';
+import { fetchTelegramStatus, telegramConfigured } from '../lib/telegram';
 import { timeframeLabel } from '../lib/timeframe';
 import { Modal } from '../ui/overlays';
 import { Button, Segmented, Select } from '../ui/primitives';
@@ -46,14 +47,12 @@ export function CreateAlertDialog({
   const [nameTouched, setNameTouched] = useState(false);
   const [choice, setChoice] = useState('');
   const [frequency, setFrequency] = useState<AlertFrequency>('once-per-bar-close');
-  const [notify, setNotify] = useState<AlertNotificationPrefs>({
-    toast: true,
-    sound: true,
-    system: true,
-    telegram: false,
-  });
+  const [notify, setNotify] = useState<AlertNotificationPrefs>(() =>
+    defaultNotifyPrefs(telegramConfigured()),
+  );
   const [error, setError] = useState<string | null>(null);
   const [lastDraft, setLastDraft] = useState<AlertDraft | null>(null);
+  const telegramTouched = useRef(false);
 
   const edit = editRule ?? null;
   const editDraft = useMemo(() => (edit ? alertDraftFromRule(edit) : null), [edit]);
@@ -62,6 +61,7 @@ export function CreateAlertDialog({
   // The dialog is remounted by key when a new draft arrives; seed once.
   if (active !== lastDraft) {
     setLastDraft(active);
+    telegramTouched.current = false;
     if (edit) {
       setName(edit.name);
       setNameTouched(true);
@@ -88,10 +88,30 @@ export function CreateAlertDialog({
       setNameTouched(false);
       setChoice(initial);
       setFrequency('once-per-bar-close');
-      setNotify({ toast: true, sound: true, system: true, telegram: false });
+      setNotify(defaultNotifyPrefs(telegramConfigured()));
     }
     setError(null);
   }
+
+  // The status can arrive after the dialog opened; only fill the box while the
+  // user has not made a choice of their own.
+  useEffect(() => {
+    if (!draft || editRule) return;
+    let cancelled = false;
+    void fetchTelegramStatus()
+      .then((status) => {
+        if (cancelled || telegramTouched.current) return;
+        setNotify((current) =>
+          current.telegram === status.configured
+            ? current
+            : { ...current, telegram: status.configured },
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [draft, editRule]);
 
   const pick = (value: string) => {
     setChoice(value);
@@ -256,9 +276,10 @@ export function CreateAlertDialog({
                 <input
                   type="checkbox"
                   checked={notify[key]}
-                  onChange={(event) =>
-                    setNotify((current) => ({ ...current, [key]: event.target.checked }))
-                  }
+                  onChange={(event) => {
+                    if (key === 'telegram') telegramTouched.current = true;
+                    setNotify((current) => ({ ...current, [key]: event.target.checked }));
+                  }}
                   className={checkboxClass}
                 />
                 <span>{label}</span>

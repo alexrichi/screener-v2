@@ -152,6 +152,82 @@ describe('Telegram alert formatting', () => {
       ].join('\n'),
     );
   });
+
+  it('shows the indicator and alert() for an internal Pine call site', () => {
+    const text = formatTelegramAlert(
+      event({ site: '__cs3' }),
+      rule({ indicatorTitle: 'My <Probe>', includeAlert: true, sites: [] }),
+    );
+    expect(text).toBe(
+      [
+        '<b>BTC&lt;&amp;&gt;USDT.P</b> · 1',
+        'My &lt;Probe&gt; · alert()',
+        'Price &gt; 100 &amp; rising',
+        'Price: 101.5',
+      ].join('\n'),
+    );
+  });
+
+  it('handles a composite call site and an empty indicator title', () => {
+    const text = formatTelegramAlert(
+      event({ site: '__cs3:__cs7' }),
+      rule({ indicatorTitle: '', includeAlert: true, sites: [] }),
+    );
+    expect(text).toContain('Probe · alert()');
+    expect(text).not.toContain('__cs');
+  });
+
+  it('falls back to the selected condition when includeAlert is off', () => {
+    const text = formatTelegramAlert(
+      event({ site: '__cs3' }),
+      rule({ sites: ['Bull <Cross>'], includeAlert: false }),
+    );
+    expect(text).toContain('Probe · Bull &lt;Cross&gt;');
+  });
+
+  it('keeps the price-rule header untouched', () => {
+    const priceRule: AlertRunnerRule = {
+      version: 1,
+      id: 'p1',
+      kind: 'price',
+      name: 'BZUSDT.P Crossing 91.68',
+      target: {
+        kind: 'instrument',
+        venue: 'binance',
+        velaSymbol: 'BINANCE:BZUSDT.P',
+        symbol: 'BZUSDT.P',
+      },
+      timeframe: '15',
+      price: 91.68,
+      priceText: '91.68',
+      condition: 'crossing-down',
+      frequency: 'once',
+      notify: { toast: false, sound: false, system: false, telegram: true },
+      enabled: true,
+      createdAt: 1,
+      updatedAt: 1,
+      lastFiredAt: null,
+      fireCount: 0,
+      targets: ['BINANCE:BZUSDT.P'],
+    };
+    const text = formatTelegramAlert(
+      event({
+        symbol: 'BZUSDT.P',
+        site: 'Crossing down',
+        message: 'BZUSDT.P crossed down 91.69',
+        price: 91.69,
+      }),
+      priceRule,
+    );
+    expect(text).toBe(
+      [
+        '<b>BZUSDT.P</b> · 1',
+        'BZUSDT.P Crossing 91.68 · Crossing down',
+        'BZUSDT.P crossed down 91.69',
+        'Price: 91.69',
+      ].join('\n'),
+    );
+  });
 });
 
 describe('Telegram delivery', () => {

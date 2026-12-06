@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Bell } from 'lucide-react';
 import type {
   AlertNotificationPrefs,
@@ -6,7 +6,7 @@ import type {
   PriceAlertFrequency,
   PriceAlertRule,
 } from '../types';
-import { addAlertRule, updateAlertRule } from '../lib/alerts';
+import { addAlertRule, defaultNotifyPrefs, updateAlertRule } from '../lib/alerts';
 import { formatPrice } from '../lib/format';
 import {
   defaultPriceAlertName,
@@ -16,6 +16,7 @@ import {
   priceDecimals,
   type PriceAlertSeed,
 } from '../lib/priceAlert';
+import { fetchTelegramStatus, telegramConfigured } from '../lib/telegram';
 import { Modal } from '../ui/overlays';
 import { Button, Segmented, Select } from '../ui/primitives';
 
@@ -42,13 +43,11 @@ export function PriceAlertDialog({
   const [nameTouched, setNameTouched] = useState(false);
   const [frequency, setFrequency] = useState<PriceAlertFrequency>('once');
   const [message, setMessage] = useState('');
-  const [notify, setNotify] = useState<AlertNotificationPrefs>({
-    toast: true,
-    sound: true,
-    system: true,
-    telegram: false,
-  });
+  const [notify, setNotify] = useState<AlertNotificationPrefs>(() =>
+    defaultNotifyPrefs(telegramConfigured()),
+  );
   const [error, setError] = useState<string | null>(null);
+  const telegramTouched = useRef(false);
 
   // Reseed only when the dialog's source identity changes, so a line drag that
   // patches the store mid-edit cannot reset the open form.
@@ -56,6 +55,7 @@ export function PriceAlertDialog({
   if (seed !== lastSeed || edit !== lastEdit) {
     setLastSeed(seed);
     setLastEdit(edit);
+    telegramTouched.current = false;
     if (edit) {
       const decimals = priceDecimals(edit.priceText);
       setCondition(edit.condition);
@@ -72,10 +72,30 @@ export function PriceAlertDialog({
       setNameTouched(false);
       setFrequency('once');
       setMessage('');
-      setNotify({ toast: true, sound: true, system: true, telegram: false });
+      setNotify(defaultNotifyPrefs(telegramConfigured()));
     }
     setError(null);
   }
+
+  // The status can arrive after the dialog opened; only fill the box while the
+  // user has not made a choice of their own.
+  useEffect(() => {
+    if (!seed || editRule) return;
+    let cancelled = false;
+    void fetchTelegramStatus()
+      .then((status) => {
+        if (cancelled || telegramTouched.current) return;
+        setNotify((current) =>
+          current.telegram === status.configured
+            ? current
+            : { ...current, telegram: status.configured },
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [seed, editRule]);
 
   const decimals = editRule ? priceDecimals(editRule.priceText) : seed?.decimals ?? 2;
   const symbolText = editRule ? editRule.target.symbol : seed?.symbol ?? '';
@@ -270,9 +290,10 @@ export function PriceAlertDialog({
                 <input
                   type="checkbox"
                   checked={notify[key]}
-                  onChange={(event) =>
-                    setNotify((current) => ({ ...current, [key]: event.target.checked }))
-                  }
+                  onChange={(event) => {
+                    if (key === 'telegram') telegramTouched.current = true;
+                    setNotify((current) => ({ ...current, [key]: event.target.checked }));
+                  }}
                   className={checkboxClass}
                 />
                 <span>{label}</span>

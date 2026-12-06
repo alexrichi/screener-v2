@@ -1,5 +1,5 @@
 import { execSync } from 'node:child_process';
-import { cpSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
 // electron-builder's dir target clears its own output directory (and fails when
@@ -15,6 +15,15 @@ execSync(
   'npx electron-builder --win dir --config.directories.output=release/.staging',
   { cwd: root, stdio: 'inherit' },
 );
+
+// The dir target does not write the updater feed the NSIS build generates.
+// Copy the public GitHub feed so an unpacked build can exercise Settings →
+// Updates and the title-bar update button.
+const feed = path.join(root, 'electron', 'app-update.yml');
+const resources = path.join(staging, 'win-unpacked', 'resources');
+if (existsSync(feed) && !existsSync(path.join(resources, 'app-update.yml'))) {
+  copyFileSync(feed, path.join(resources, 'app-update.yml'));
+}
 
 mkdirSync(target, { recursive: true });
 for (const entry of readdirSync(target)) {

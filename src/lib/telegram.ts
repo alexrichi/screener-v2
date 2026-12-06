@@ -9,6 +9,14 @@ export interface TelegramStatus {
   configFile: string | null;
 }
 
+/** The last status the sidecar reported; false until one arrives. */
+let cachedStatus: TelegramStatus | null = null;
+
+/** Whether new alerts should default their Telegram channel on. */
+export function telegramConfigured(): boolean {
+  return cachedStatus?.configured === true;
+}
+
 async function request(path: string, init?: RequestInit): Promise<TelegramStatus> {
   const response = await fetch(`${sidecarBaseUrl()}${path}`, init);
   const body: unknown = await response.json().catch(() => null);
@@ -19,7 +27,9 @@ async function request(path: string, init?: RequestInit): Promise<TelegramStatus
         : `Sidecar ${response.status}`;
     throw new Error(detail);
   }
-  return body as TelegramStatus;
+  const status = body as TelegramStatus;
+  cachedStatus = status;
+  return status;
 }
 
 export async function fetchTelegramStatus(): Promise<TelegramStatus> {

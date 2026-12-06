@@ -24,8 +24,46 @@ let ownsSidecar = false;
 let staticServer = null;
 let mainWindow = null;
 let sidecarStderr = '';
-let updateStatus = { state: 'idle' };
+let updateStatus = { state: 'idle', available: false };
 let installUpdate = null;
+let updaterController = null;
+let updaterModule = null;
+
+// Stands in for updater.cjs when the bundle has not been built yet (plain
+// `electron .` without the assets step); the packaged app always ships it.
+const FALLBACK_UPDATE_PREFS = { autoCheck: true, installOnQuit: false };
+
+function loadUpdaterModule() {
+  if (updaterModule) return updaterModule;
+  try {
+    updaterModule = require('./updater.cjs');
+  } catch (error) {
+    console.error('[updater] failed to load:', error);
+  }
+  return updaterModule;
+}
+
+function updatePrefsFile() {
+  return path.join(app.getPath('userData'), 'updater.json');
+}
+
+/** The controller owns the file once it exists; before that, read it directly. */
+function getUpdatePrefs() {
+  if (updaterController) return updaterController.getPrefs();
+  const updater = loadUpdaterModule();
+  if (updater) return updater.readUpdaterPrefs(updatePrefsFile());
+  return { ...FALLBACK_UPDATE_PREFS };
+}
+
+function setUpdatePrefs(patch) {
+  if (updaterController) return updaterController.setPrefs(patch);
+  const updater = loadUpdaterModule();
+  if (!updater) return { ...FALLBACK_UPDATE_PREFS };
+  const file = updatePrefsFile();
+  const current = updater.readUpdaterPrefs(file);
+  const merged = patch && typeof patch === 'object' ? { ...current, ...patch } : current;
+  return updater.writeUpdaterPrefs(file, merged);
+}
 
 function publishUpdateStatus(status) {
   updateStatus = status;
@@ -306,6 +344,15 @@ async function runSmoke() {
   } catch {
     /* the table check already covers a dead sidecar */
   }
+  try {
+    result.updater = {
+      available: updateStatus.available === true,
+      state: updateStatus.state,
+      prefs: getUpdatePrefs(),
+    };
+  } catch {
+    result.updater = null;
+  }
   await writeSmokeResult(result);
   stopSidecar();
   app.exit(result.ok ? 0 : 1);
@@ -370,7 +417,28 @@ function registerWindowIpc() {
     if (isAllowedExternalUrl(raw)) void shell.openExternal(String(raw));
   });
 
-  ipcMain.handle('screener:get-update-status', () => updateStatus);
+  ipcMain.handle('screener:get-update-status', (event) => {
+    if (event.sender !== mainWindow?.webContents) return { state: 'idle', available: false };
+    return updateStatus;
+  });
+
+  ipcMain.handle('screener:get-update-prefs', (event) => {
+    if (event.sender !== mainWindow?.webContents) return { ...FALLBACK_UPDATE_PREFS };
+    return getUpdatePrefs();
+  });
+
+  ipcMain.handle('screener:set-update-prefs', (event, patch) => {
+    if (event.sender !== mainWindow?.webContents) return { ...FALLBACK_UPDATE_PREFS };
+    return setUpdatePrefs(patch);
+  });
+
+  ipcMain.handle('screener:check-updates', async (event) => {
+    if (event.sender !== mainWindow?.webContents) {
+      return { state: 'idle', available: false };
+    }
+    if (!updaterController) return updateStatus;
+    return await updaterController.checkNow();
+  });
 
   ipcMain.on('screener:install-update', (event) => {
     if (event.sender !== mainWindow?.webContents) return;
@@ -457,11 +525,8 @@ async function createWindow() {
     await mainWindow.loadURL(`http://127.0.0.1:${port}/`);
   }
 
-  if (SMOKE) await runSmoke();
-
   return mainWindow;
 }
-
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -499,18 +564,31 @@ if (!gotLock) {
       return;
     }
     await createWindow();
-    if (app.isPackaged) {
+    const updateFeed = path.join(process.resourcesPath, 'app-update.yml');
+    if (app.isPackaged && fs.existsSync(updateFeed)) {
       try {
-        const updater = require('./updater.cjs');
-        installUpdate = () => updater.installUpdate(mainWindow);
-        updater.initUpdater(mainWindow, publishUpdateStatus);
+        const updater = loadUpdaterModule();
+        updaterController = updater
+          ? updater.initUpdater(mainWindow, publishUpdateStatus, {
+              prefsFile: updatePrefsFile(),
+            })
+          : null;
       } catch (error) {
         console.error('[updater] failed to load:', error);
       }
+      if (updaterController) {
+        installUpdate = () => updaterController.install(mainWindow);
+      }
     }
+    // Smoke reads the updater state after it is initialized, so the result
+    // proves the packaged feed gate and the default preferences.
+    if (SMOKE) await runSmoke();
   });
 
   app.on('before-quit', stopSidecar);
+  app.on('will-quit', () => {
+    updaterController?.dispose();
+  });
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
   });

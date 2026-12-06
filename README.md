@@ -1,10 +1,14 @@
 # Screener v2
 
+**English** | [Русский](README.ru.md)
+
 A multi-venue crypto screener (Binance, OKX, Bybit, Bitget, Hyperliquid,
 Coinbase) with Vela charts and a Pine Script scanner. The UI is a Vite + React +
 TypeScript app; there is no private backend and no API key.
 
 ![Screener workspace with Vela charts and the multi-venue table](assets/screener.png)
+
+![HYPEUSDT.P chart with the FM° MTF HTF indicator and the Order flow trades panel](assets/Screenshot-1.png)
 
 ## Stack
 
@@ -170,7 +174,7 @@ the same `build` string.
   venue's kline stream (Coinbase through a REST tail) and pushes batched row
   patches to the browser every two seconds; the browser only renders. A failing
   venue keeps the other venues' rows and shows a per-venue warning.
-- Multi-chart Vela workspaces: `1`, `2×1`, `1×2`, `2×2`, `4×2`, `...`,  max `4x4`; cells keep their
+- Multi-chart Vela workspaces: `1`, `2×1`, `1×2`, `2×2`, `4×2`, …, up to `4×4`; cells keep their
   own symbol and timeframe, and the active cell survives a reload. Panning is
   session-only: a reload frames the latest bars at the same zoom level, keeping
   the chart's configured right margin.
@@ -363,9 +367,15 @@ the same `build` string.
 
 ## Updates
 
-The installed app checks the public GitHub releases after startup and every four
-hours. It downloads in the background and asks before restarting; scan results
-are session-only, while armed alerts and their history persist. Build the installer with `npm run electron:dist`
+The installed app checks the public GitHub releases after startup and every ten
+minutes while the automatic check is on (Settings → Updates). It downloads in
+the background; a downloaded update installs on quit only when that switch is
+on, and the title bar's Update button asks before restarting. Settings → Updates
+also has a manual Check now and a Release notes switch; Check now stays enabled
+and reports an available update, up to date or the failure in a toast. What's
+New shows the bundled changelog for the versions since the last one seen, and a
+first run only records the current version. Scan results are session-only, while armed alerts
+and their history persist. Build the installer with `npm run electron:dist`
 and attach the `.exe`, `.blockmap` and `latest.yml` to a published GitHub
 release. See [CHANGELOG.md](CHANGELOG.md) for release history.
 

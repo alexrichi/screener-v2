@@ -18,6 +18,9 @@ contextBridge.exposeInMainWorld('screenerWindow', {
   pickScript: () => ipcRenderer.invoke('screener:pick-script'),
   openExternal: (url) => ipcRenderer.send('screener:open-external', url),
   getUpdateStatus: () => ipcRenderer.invoke('screener:get-update-status'),
+  getUpdatePrefs: () => ipcRenderer.invoke('screener:get-update-prefs'),
+  setUpdatePrefs: (patch) => ipcRenderer.invoke('screener:set-update-prefs', patch),
+  checkForUpdates: () => ipcRenderer.invoke('screener:check-updates'),
   onUpdateStatus: (callback) => {
     ipcRenderer.removeAllListeners('screener:update-status');
     ipcRenderer.on('screener:update-status', (_event, status) => callback(status));

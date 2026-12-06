@@ -132,10 +132,23 @@ function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+/** The Pine engine's call-site id for a plain `alert()` (optionally a function caller). */
+const CALL_SITE = /^__cs\d+(?::__cs\d+)*$/;
+
 /** The exact message Telegram delivers for one fired alert (HTML parse mode). */
 export function formatTelegramAlert(event: AlertEvent, rule: AlertRunnerRule): string {
-  const name = escapeHtml(rule.name);
-  const site = event.site ? escapeHtml(event.site) : '';
+  const internalSite = CALL_SITE.test(event.site ?? '');
+  const displayName =
+    rule.kind === 'chart' && internalSite ? rule.indicatorTitle || rule.name : rule.name;
+  const displaySite = internalSite
+    ? rule.kind === 'chart'
+      ? rule.includeAlert
+        ? 'alert()'
+        : rule.sites[0] ?? 'alert()'
+      : ''
+    : event.site ?? '';
+  const name = escapeHtml(displayName);
+  const site = displaySite ? escapeHtml(displaySite) : '';
   // Price rules fire on the 1m stream while their stored timeframe is the
   // chart context; the event carries the timeframe that actually fired.
   const timeframe = escapeHtml(event.timeframe || rule.timeframe);

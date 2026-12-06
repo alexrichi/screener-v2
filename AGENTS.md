@@ -115,7 +115,8 @@ src/
     PinePanel.tsx                 script editor with tabs, saved scripts, apply and scan controls;
                                   lazy-loads the Monaco editor from `@screener/pine-editor/monaco/react`
     LibraryPanel.tsx              saved indicator list, import/export and actions
-    SettingsDialog.tsx            per-venue watch thresholds, metrics timeframe, scan defaults
+    SettingsDialog.tsx            per-venue watch thresholds, metrics timeframe,
+                                  scan defaults, updater preferences
   hooks/
     useScreener.ts                server-owned screener: snapshot, WS patches, viewport, config
     useOrderFlow.ts               one live /orderflow socket per panel; symbol and venue follow
@@ -895,7 +896,13 @@ Telegram is a sidecar-delivered channel beside the renderer's toast, sound and
 system notifications: a rule carries `notify.telegram`, and on fire
 `sidecar/telegram.ts` formats an HTML message (symbol, the timeframe that fired,
 rule and site, message, price) and sends it through a serialized queue (~1 s gap,
-one 429 retry). The bot token lives in `%APPDATA%\screener-v2\telegram.json`
+one 429 retry). A new alert starts with Telegram checked when the sidecar reports
+it configured (`lib/telegram.ts` caches `/telegram/status`, refreshed on app
+start and when a dialog opens); editing keeps the rule's own channels. A chart
+event whose `site` is the engine's internal `__cs...` call-site id (a plain
+`alert()`) prints `indicatorTitle · alert()`; readable `alertcondition` titles
+and price rules keep `rule.name · site`. The bot
+token lives in `%APPDATA%\screener-v2\telegram.json`
 (mode 0600, `TELEGRAM_CONFIG_FILE` override) or in `TELEGRAM_BOT_TOKEN` +
 `TELEGRAM_CHAT_ID`; env wins and locks the config route. The status route only
 reports `keySet` and `chatId`, never the token. Mutating sidecar routes require
@@ -1064,6 +1071,21 @@ window bounds and maximized flag in `window.json` under `userData`
 connected display, clamps the size to that display's work area and keeps the
 title bar on screen, and saves on resize/move/maximize plus close. The smoke
 result includes `titlebar.bridge`, `paddingRight`, `appRegion`, and `build`.
+
+**Updater preferences live in the main process.** `updater.json` under
+`userData` holds `{ autoCheck: true, installOnQuit: false }`; the Settings
+Updates tab writes it immediately. The updater checks 10 s after launch and
+every 10 minutes, reading `autoCheck` on each tick; the manual Check now always
+runs and stays enabled: it toasts the latest-version, downloading, ready or
+failure result. `autoInstallOnAppQuit` stays `true` at init because
+electron-updater registers its quit handler only while the flag is true at
+download time; a
+`before-quit` hook applies the real `installOnQuit` value. Release notes are a
+renderer key (`screener.updates.releaseNotes`, default on) plus
+`screener.updates.seenVersion`; What's New shows the bundled `CHANGELOG.md`
+sections for versions since the seen one, and a first run only records the
+current version. The tab stays visible in the browser with the updater rows
+disabled. The smoke result reports `updater.available`, `state` and `prefs`.
 
 **The build stamp is per build.** `vite.config.ts` defines `__BUILD_STAMP__`:
 `major` from `package.json`, `built` = Vite build minute (UTC), and `git` =

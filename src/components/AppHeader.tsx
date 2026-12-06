@@ -19,6 +19,7 @@ import { APP_VERSION, BUILD_VERSION } from '../lib/buildVersion';
 import { openVelaPanel } from '../lib/velaPanels';
 import { openPartner } from '../lib/partner';
 import { CHANGELOG_URL, REPORT_BUG_URL, openExternal } from '../lib/external';
+import { installUpdate, useUpdateStatus } from '../lib/updates';
 import { VENUE_CATALOG, venueLabel } from '../venues/catalog';
 import { VenueIcon } from '../venues/venueIcons';
 import { useTheme } from '../ui/theme';
@@ -71,7 +72,7 @@ export function AppHeader({
   const { theme, toggleTheme } = useTheme();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
-  const [updateReady, setUpdateReady] = useState<ScreenerUpdateStatus | null>(null);
+  const updateStatus = useUpdateStatus();
   const [query, setQuery] = useState('');
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
@@ -81,19 +82,6 @@ export function AppHeader({
   useEffect(() => {
     windowApi?.setTitleBarTheme(theme);
   }, [theme, windowApi]);
-
-  useEffect(() => {
-    if (!windowApi?.getUpdateStatus || !windowApi.onUpdateStatus) return;
-    let active = true;
-    const apply = (status: ScreenerUpdateStatus) => {
-      if (active) setUpdateReady(status.state === 'downloaded' ? status : null);
-    };
-    void windowApi.getUpdateStatus().then(apply).catch(() => {});
-    windowApi.onUpdateStatus(apply);
-    return () => {
-      active = false;
-    };
-  }, [windowApi]);
 
   useEffect(() => {
     if (!pickerOpen) return;
@@ -489,20 +477,22 @@ export function AppHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-1 border-l border-border px-2">
-        {updateReady ? (
+        {updateStatus.state === 'downloaded' ? (
           <button
             type="button"
             title={
-              updateReady.version
-                ? `Restart to install Screener ${updateReady.version}`
+              updateStatus.version
+                ? `Restart to install Screener ${updateStatus.version}`
                 : 'Restart to install the update'
             }
-            aria-label={updateReady.version ? `Update Screener ${updateReady.version}` : 'Update Screener'}
-            onClick={() => windowApi?.installUpdate()}
+            aria-label={
+              updateStatus.version ? `Update Screener ${updateStatus.version}` : 'Update Screener'
+            }
+            onClick={() => installUpdate()}
             className="inline-flex h-7 items-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary/20"
           >
             <Download className="size-3.5" />
-            <span>{updateReady.version ? `Update ${updateReady.version}` : 'Update ready'}</span>
+            <span>{updateStatus.version ? `Update ${updateStatus.version}` : 'Update ready'}</span>
           </button>
         ) : null}
         <span

@@ -28,10 +28,22 @@ import { PriceAlertDialog } from './components/PriceAlertDialog';
 import { CreateAlertDialog } from './components/CreateAlertDialog';
 import { ScreenerTable } from './components/ScreenerTable';
 import { SettingsDialog } from './components/SettingsDialog';
+import { WhatsNewDialog } from './components/WhatsNewDialog';
 import { LayoutsDialog } from './components/LayoutsDialog';
 import { LayoutsMenu } from './components/LayoutsMenu';
 import { LayoutNameDialog, type LayoutNameRequest } from './components/LayoutNameDialog';
 import { DEFAULT_VIEW, isScreenerView } from './lib/view';
+import { APP_VERSION } from './lib/buildVersion';
+import {
+  changelogSince,
+  getReleaseNotesEnabled,
+  getSeenVersion,
+  setReleaseNotesEnabled,
+  setSeenVersion,
+  whatsNewDecision,
+  type ReleaseSection,
+} from './lib/releaseNotes';
+import changelog from '../CHANGELOG.md?raw';
 import { layoutLabel } from './lib/format';
 import { symbolLabel } from './lib/binance';
 import { timeframeLabel } from './lib/timeframe';
@@ -125,6 +137,7 @@ import { fetchAiStatus, type AiStatus } from './lib/ai/model';
 import { createAppTools, type NewScriptResult } from './lib/ai/tools';
 import type { AiScriptTarget } from './lib/ai/target';
 import type { PriceAlertSeed } from './lib/priceAlert';
+import { fetchTelegramStatus } from './lib/telegram';
 import { isDraftDirty, NEW_SCRIPT } from './lib/pineDraft';
 import {
   findPineTabBySavedId,
@@ -310,6 +323,24 @@ export default function App() {
   useEffect(() => {
     setAlertSound(settings.alertSound ?? 'beep');
   }, [settings.alertSound]);
+
+  // New alert dialogs default their Telegram channel from this sidecar status.
+  useEffect(() => {
+    void fetchTelegramStatus().catch(() => {});
+  }, []);
+
+  // Release notes open once per version; the first run only records the version.
+  useEffect(() => {
+    const seen = getSeenVersion();
+    const decision = whatsNewDecision({
+      seen,
+      current: APP_VERSION,
+      enabled: getReleaseNotesEnabled(),
+      sections: changelogSince(seen, APP_VERSION, changelog),
+    });
+    if (decision.mark) setSeenVersion(decision.mark);
+    if (decision.show) setWhatsNew(decision.sections);
+  }, []);
   const venueErrors = useMemo(
     () =>
       Object.fromEntries(
@@ -429,6 +460,7 @@ export default function App() {
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'screener' | 'ai' | 'alerts'>('screener');
+  const [whatsNew, setWhatsNew] = useState<ReleaseSection[] | null>(null);
   const [indicatorOpen, setIndicatorOpen] = useState(false);
   const [priceAlertSeed, setPriceAlertSeed] = useState<PriceAlertSeed | null>(null);
   const [priceAlertEdit, setPriceAlertEdit] = useState<PriceAlertRule | null>(null);
@@ -2762,6 +2794,16 @@ export default function App() {
         aiStatus={aiStatus}
         onAiChange={setAiStatus}
         initialTab={settingsTab}
+      />
+
+      <WhatsNewDialog
+        open={whatsNew !== null}
+        sections={whatsNew ?? []}
+        onClose={() => setWhatsNew(null)}
+        onDisable={() => {
+          setReleaseNotesEnabled(false);
+          setWhatsNew(null);
+        }}
       />
 
       <IndicatorWindow

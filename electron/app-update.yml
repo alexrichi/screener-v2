@@ -1,0 +1,4 @@
+provider: github
+owner: alexrichi
+repo: screener-v2
+updaterCacheDirName: screener-v2-updater
