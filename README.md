@@ -22,7 +22,8 @@ TypeScript app; there is no private backend and no API key.
   Bybit, Bitget, Hyperliquid, and Coinbase through their public APIs,
   normalized by `VenueAdapter`
 - Electron shell for the desktop build: the bundled sidecar runs as a child
-  process, and the app uses a custom title bar with an application menu.
+  process, and the app uses a custom title bar with an application menu, the
+  theme toggle and the app settings button.
 
 The app resolves `@luxalgo/vela`, `@screener/pine-engine` and
 `@screener/pine-editor` to the local `../Vela`, `../pine-engine` and
@@ -253,7 +254,11 @@ the same `build` string.
   applied script), open it in a new tab or load it here, update, rename,
   duplicate, and import or export JSON. Updating a saved layout asks before
   overwriting it; `Duplicate…` keeps a copy of the active layout. The `Layouts`
-  button sits in the chart toolbar right after Maximize.
+  button sits in the chart toolbar right after Maximize. The chart's own Layout
+  menu carries a `Range` switch in its SYNC column: one visible time range
+  across every chart, so a pan or zoom on the active chart follows on the
+  others. Each chart keeps its own right margin in bars, and the setting is
+  saved with the workspace and named layouts.
 - Saved indicator library stored in localStorage. Save, rename, duplicate, and
   delete scripts; a duplicate appends `copy` to the library name and the
   top-level `indicator(...)` / `strategy(...)` title. The same saved script can
@@ -285,7 +290,10 @@ the same `build` string.
   `alertcondition()` / `alert()` calls for one symbol and timeframe. The alert
   keeps running on closed bars after the chart or tab closes, and the Alerts
   panel shows the armed rules plus a persistent history with toast, sound and
-  system notifications. Each rule also has a Telegram channel; the bot token and
+  system notifications. A rule's pencil edits its name, watched condition,
+  frequency and channels; the stored script, inputs, symbol and timeframe stay
+  frozen. The `Active` / `Paused` pill on each rule pauses or resumes it.
+  Each rule also has a Telegram channel; the bot token and
   chat id live in Settings → Alerts (in the sidecar's profile, never in the
   window), and the same tab picks the shared alert sound. Telegram delivery runs
   in the sidecar, so it continues while the window is minimized and stops with

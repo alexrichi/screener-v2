@@ -3,6 +3,19 @@
 The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
+## 0.4.5 - 2026-12-06
+Commit: pending
+
+- Chart alerts can be edited from the Alerts panel. The pencil opens the same
+  dialog for the name, watched condition, frequency and notification channels;
+  the stored script, inputs, symbol and timeframe stay frozen. Each rule card
+  carries an `Active` / `Paused` pill that pauses or resumes it.
+- The title bar carries the app settings button after the theme toggle.
+- Vela's Layout picker has a `Range` switch in its SYNC column: one visible time
+  range across every chart, and each pan or zoom on the active chart follows on
+  the others. Every chart keeps its own right margin in bars, the setting is
+  saved with the workspace and named layouts, and a reload restores it.
+
 ## 0.4.4 - 2026-12-06
 Commit: afd6c68
 

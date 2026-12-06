@@ -452,7 +452,12 @@ test/venues.test.ts               instrument, adapter and rate-limit tests
   a seeded `VelaStorage` only while they have no document of their own. The
   `Layouts` topbar action (`lib/velaLayouts.ts`) manages them; import/export is
   one JSON file and no candle data is stored. Saving is explicit; the tab itself
-  still autosaves through Vela. The maximize actions are leftmost in the chart
+  still autosaves through Vela. Vela's own Layout picker carries the SYNC
+  switches, including `Range` (`viewport`): enabling aligns every chart to the
+  active cell, each pan/zoom follows on the others, and every follower keeps its
+  own right margin in bars. The setting lives in the workspace document
+  (`sync.viewport`), so a reload or a named layout keeps it; the app adds no
+  second Range switch. The maximize actions are leftmost in the chart
   toolbar's right group (`order: -200`); `Layouts` follows (`order: -100`).
   `index.css` draws topbar hairlines around the Layouts action
   (`.vela-widget-action`); panel toggles live in Vela's right sidebar and use its
