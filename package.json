@@ -1,7 +1,7 @@
 {
   "name": "screener-v2",
   "private": true,
-  "version": "0.4.3",
+  "version": "0.4.4",
   "type": "module",
   "description": "Multi-venue crypto screener with Vela charts and Pine scans",
   "author": "Screener",
@@ -19,7 +19,7 @@
     "electron:assets": "npm run build && npm run sidecar:build && npm run electron:updater",
     "electron:start": "npm run electron:assets && electron .",
     "electron:pack": "npm run electron:assets && node scripts/pack-app.mjs",
-    "electron:dist": "npm run electron:assets && electron-builder --win nsis --publish never",
+    "electron:dist": "npm run electron:assets && node scripts/dist-app.mjs",
     "library:catalog": "node scripts/build-library-catalog.mjs"
   },
   "dependencies": {

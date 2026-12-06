@@ -3,6 +3,23 @@
 The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
+## 0.4.4 - 2026-12-06
+Commit: pending
+
+- Telegram alert delivery. Settings → Alerts stores the bot token and chat id
+  in the sidecar (or reads `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`), with a
+  test message; a rule can send to Telegram beside its toast, sound and system
+  notification. Messages are HTML and queued (~1 s apart, one retry on 429), and
+  the token never reaches the renderer.
+- Price alerts draw a draggable level line on every chart of their symbol, with
+  a pill showing the live price and condition. Drag the pill to move the level,
+  click it to edit, and its X deletes the rule; the full-width line is inert so
+  chart hover and pan stay untouched. The Alerts panel pencil edits the same
+  rule. Lines survive reloads and layouts and are recreated from the rules.
+- Vela 0.11.1 (vela-ui 0.4.7): the All Hours session, a clearer market status
+  badge and session dropdown, heatmap ellipses, and drawing and renderer fixes.
+- `Restart and update` installs the update silently and relaunches the app.
+
 ## 0.4.3 — 2026-12-04
 Commit: c716042
 
