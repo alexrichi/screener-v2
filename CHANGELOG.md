@@ -3,6 +3,21 @@
 The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
+## 0.4.6 - 2026-12-06
+Commit: pending
+
+- Settings → Updates: release notes, automatic update checks every 10 minutes,
+  install on quit, and a Check now that stays available and reports the result
+  in a toast. What's New opens the bundled changelog for the versions since the
+  last one seen; a first run only records the current version. The preferences
+  live in the app profile and apply immediately.
+- New alerts start with Telegram enabled when the sidecar reports it
+  configured; editing a rule keeps its own channels.
+- Telegram messages for an "Any alert" chart rule show the indicator and
+  `alert()` instead of the internal Pine call-site id. Readable
+  `alertcondition` titles and price alerts keep their header.
+- Added `CONTRIBUTING.md`, a Russian `README.ru.md`, and new screenshots.
+
 ## 0.4.5 - 2026-12-06
 Commit: ca55396
 
