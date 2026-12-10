@@ -1,4 +1,4 @@
-import { inputDeltas, type IndicatorValue } from './indicatorState';
+import { inputDeltas, savedLibraryId, type IndicatorValue } from './indicatorState';
 
 /** Values one indicator settings template stores. */
 export interface IndicatorTemplatePayload {
@@ -10,6 +10,8 @@ export interface IndicatorTemplatePayload {
 
 export interface IndicatorTemplateTarget {
   nativeType?: string;
+  /** Chart handle id; a saved external handle carries its Library id. */
+  id?: string;
   source?: string;
   title: string;
 }
@@ -23,15 +25,20 @@ interface IndicatorSettingsHandle {
   setProps(values: Record<string, IndicatorValue>): void;
 }
 
-/** Stable target key: natives by type, scripts by source hash. */
+/**
+ * Stable target key: natives by type, saved scripts by Library id, other
+ * scripts by source hash. The Library id survives a source edit; a hash does not.
+ */
 export function templateKeyFor(target: IndicatorTemplateTarget): string {
   if (target.nativeType) return `native:${target.nativeType}`;
-  if (target.source !== undefined) return `script:${hash(target.source)}`;
+  const libraryId = target.id ? savedLibraryId(target.id) : '';
+  if (libraryId) return `saved:${libraryId}`;
+  if (target.source !== undefined) return `script:${templateSourceHash(target.source)}`;
   return `title:${target.title.trim().toLowerCase()}`;
 }
 
 /** FNV-1a over the source; 132k chars hash in well under a millisecond. */
-function hash(source: string): string {
+export function templateSourceHash(source: string): string {
   let value = 0x811c9dc5;
   for (let index = 0; index < source.length; index += 1) {
     value ^= source.charCodeAt(index);

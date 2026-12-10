@@ -266,9 +266,13 @@ the same `build` string.
 - Saved indicator library stored in localStorage. Save, rename, duplicate, and
   delete scripts; a duplicate appends `copy` to the library name and the
   top-level `indicator(...)` / `strategy(...)` title. The same saved script can
-  be added to a chart more than once; `On chart` is informational. Export or import `.pine`
-  files and the JSON library. Saved scripts also appear in the app's `Indicators`
-  window under `My scripts`, next to `Built-in` and the Library.
+  be added to a chart more than once; `On chart` is informational. Editing a
+  saved script updates every chart copy across workspaces and layouts, and
+  per-chart inputs survive where the new script still declares them. Export or
+  import `.pine` files and the JSON library. Saved scripts also appear in the
+  app's `Indicators` window under `My scripts`, next to `Built-in` and the
+  Library. Saving or importing a script that does not compile is rejected with
+  the compiler's line error, and the library and chart copies stay unchanged.
 - `Indicators` window: a three-pane picker with search across names, families
   and descriptions. It opens on `My scripts`; hovering or selecting a saved
   script row reveals `Source code` and `Delete script`. `Source code` opens the
@@ -289,7 +293,8 @@ the same `build` string.
   have a `Template` menu that saves the current inputs and properties, or the
   chart settings that differ from Vela's defaults, under a name and reapplies
   them later. Templates stay in localStorage, and applying one keeps the theme
-  you are using.
+  you are using. Saved-script templates follow the saved item, so they survive
+  source edits.
 - Chart alerts: the bell on a Pine indicator's legend row arms its
   `alertcondition()` / `alert()` calls for one symbol and timeframe. The alert
   keeps running on closed bars after the chart or tab closes, and the Alerts

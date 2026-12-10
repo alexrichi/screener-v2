@@ -139,6 +139,7 @@ import type { AiScriptTarget } from './lib/ai/target';
 import type { PriceAlertSeed } from './lib/priceAlert';
 import { fetchTelegramStatus } from './lib/telegram';
 import { isDraftDirty, NEW_SCRIPT } from './lib/pineDraft';
+import { validatePineSource } from './lib/pineCompile';
 import {
   findPineTabBySavedId,
   findPineTabBySource,
@@ -619,6 +620,11 @@ export default function App() {
   const addLibraryIndicator = useCallback(
     async (item: LibraryItem) => {
       const code = await fetchLibrarySource(item.codeId);
+      const result = validatePineSource(code);
+      if (!result.ok) {
+        toast.error('This script does not compile', { description: result.error });
+        return;
+      }
       const notes = `LuxAlgo Library: ${libraryPageUrl(item.slug)}`;
       const existing = library.items.find((saved) => saved.notes === notes);
       const saved = existing ?? createIndicator(uniqueName(library.items, item.name), code, notes);
@@ -1566,6 +1572,12 @@ export default function App() {
       return;
     }
     if (currentSaved) {
+      // The library is the source every chart copy runs.
+      const result = validatePineSource(script);
+      if (!result.ok) {
+        toast.error('Script does not compile', { description: result.error });
+        return;
+      }
       setLibrary((prev) => ({
         version: 1,
         items: prev.items.map((item) =>
@@ -1627,6 +1639,11 @@ export default function App() {
       }));
       toast.success('Indicator renamed');
     } else {
+      const result = validatePineSource(script);
+      if (!result.ok) {
+        setSaveDialog({ ...saveDialog, error: result.error ?? 'Script does not compile' });
+        return;
+      }
       const item = createIndicator(name, script, saveDialog.notes);
       setLibrary((prev) => ({ version: 1, items: [...prev.items, item] }));
       setCurrentSavedId(item.id);
@@ -1682,6 +1699,11 @@ export default function App() {
     }
     if (!pendingTab.script.trim()) {
       toast.error('Pine script is empty');
+      return;
+    }
+    const result = validatePineSource(pendingTab.script);
+    if (!result.ok) {
+      toast.error('Script does not compile', { description: result.error });
       return;
     }
     setLibrary((prev) => ({
@@ -1860,6 +1882,11 @@ export default function App() {
         const text = await file.text();
         const lower = file.name.toLowerCase();
         if (!lower.endsWith('.json')) {
+          const result = validatePineSource(text);
+          if (!result.ok) {
+            toast.error('Could not import indicators', { description: result.error });
+            return;
+          }
           const fallback = file.name.replace(/\.(pine|txt)$/i, '') || suggestedName(text);
           const name = uniqueName(library.items, fallback);
           const item = createIndicator(name, text);
@@ -1869,9 +1896,21 @@ export default function App() {
           return;
         }
         const parsed = parseLibraryJson(text);
+        const checked = parsed.items.map((item) => ({
+          item,
+          result: validatePineSource(item.source),
+        }));
+        const valid = checked.filter((entry) => entry.result.ok).map((entry) => entry.item);
+        const skipped = checked.length - valid.length;
+        if (valid.length === 0) {
+          toast.error('Could not import indicators', {
+            description: checked[0]?.result.error ?? null,
+          });
+          return;
+        }
         setLibrary((prev) => {
           const items = [...prev.items];
-          for (const item of parsed.items) {
+          for (const item of valid) {
             const name = uniqueName(items, item.name);
             items.push({
               ...item,
@@ -1883,7 +1922,13 @@ export default function App() {
           }
           return { version: 1, items };
         });
-        toast.success(`Imported ${parsed.items.length} indicators`);
+        if (skipped > 0) {
+          toast.warning(`Imported ${valid.length} indicators`, {
+            description: `${skipped} skipped: the script does not compile`,
+          });
+        } else {
+          toast.success(`Imported ${valid.length} indicators`);
+        }
       } catch (cause) {
         toast.error('Could not import indicators', {
           description: cause instanceof Error ? cause.message : String(cause),
@@ -2158,6 +2203,10 @@ export default function App() {
       }
       if (dirtyNow && input.conflict === 'save') {
         if (!current.trim()) return { created: false, error: 'The current draft is empty' };
+        const result = validatePineSource(current);
+        if (!result.ok) {
+          return { created: false, error: result.error ?? 'The draft does not compile' };
+        }
         if (saved) {
           setLibrary((prev) => ({
             version: 1,

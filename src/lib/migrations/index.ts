@@ -1,4 +1,5 @@
 import { migration as binanceSpot } from './1-binance-spot';
+import { migration as savedIndicatorTemplates } from './2-saved-indicator-templates';
 import type { Migration, MigrationReport, MigrationStorage } from './types';
 
 export type { Migration, MigrationReport, MigrationStorage } from './types';
@@ -7,7 +8,7 @@ export type { Migration, MigrationReport, MigrationStorage } from './types';
 const SCHEMA_KEY = 'screener.schemaVersion';
 
 /** Applied in order; each entry is one storage revision. */
-const MIGRATIONS: readonly Migration[] = [binanceSpot];
+const MIGRATIONS: readonly Migration[] = [binanceSpot, savedIndicatorTemplates];
 
 function storageKeys(storage: MigrationStorage): string[] {
   const keys: string[] = [];

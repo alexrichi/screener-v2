@@ -3,6 +3,7 @@ import {
   applyIndicatorPayload,
   isIndicatorPayload,
   templateKeyFor,
+  templateSourceHash,
   templateValuesOf,
 } from '../src/lib/indicatorTemplates';
 
@@ -15,6 +16,19 @@ describe('indicator template helpers', () => {
     expect(first).toBe(second);
     expect(first).not.toBe(other);
     expect(first.startsWith('script:')).toBe(true);
+  });
+
+  it('keys a saved indicator by its Library id, not its source', () => {
+    expect(templateKeyFor({ id: 'saved-abc:123', source: 'old', title: 'X' })).toBe('saved:abc');
+    expect(templateKeyFor({ id: 'saved-abc', source: 'older', title: 'X' })).toBe('saved:abc');
+    expect(templateKeyFor({ id: 'screener-pine', source: 'x', title: 'X' })).toBe(
+      `script:${templateSourceHash('x')}`,
+    );
+    expect(templateKeyFor({ id: 'saved-abc', nativeType: 'rsi', title: 'RSI' })).toBe('native:rsi');
+  });
+
+  it('hashes sources with FNV-1a 32-bit', () => {
+    expect(templateSourceHash('hello')).toBe('4f9f2cab');
   });
 
   it('saves only input deltas and the prop overrides', () => {

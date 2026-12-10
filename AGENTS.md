@@ -140,10 +140,12 @@ src/
     format.ts                     price, percent, volume, funding, layout labels
     indicatorLibrary.ts           .pine library model, storage key, validators, import
     indicatorState.ts             saved instance ids, input deltas, stored-script validation
+    savedScripts.ts               stale saved-handle selection for library-source refresh
     indicatorPicker.ts            picker entries, relevance filter, favorites/recents
     luxalgoLibrary.ts             bundled LuxAlgo catalog, family labels, source fetch
     favorites.ts                  named favorite lists, migration, import/export
     migrations/                  database-style migrations: one file per app release that changed storage
+    pineCompile.ts                saved-source compile validation
     pineDraft.ts                  saved/source dirty comparison and starter templates
     pineTabs.ts                   Pine editor tab model, source normalization, legacy migration and validators
     pineVela/engine.ts            Vela ScriptingEngine: worker orchestration and result mapping
@@ -545,7 +547,30 @@ is not mistaken for a user delete.
 **Saved indicators are app-owned external scripts.** The library stores raw
 `.pine` source only, never transpiled output. `addSavedIndicator(item)` adds it
 through `cell.addExternalIndicator` with a fresh `saved-<id>:<instance>` id on
-every Add; the same script can sit on the chart more than once. The custom
+every Add; the same script can sit on the chart more than once, and the library
+item stays the live source for the source those copies run. When the library
+source changes (Pine editor Save, AI save, import), every mounted workspace host
+calls `handle.updateCode(source)` on every `saved-<libraryId>:<instance>` handle
+in every cell; it also runs once when a tab mounts and after a named layout is
+applied. `lib/savedScripts.ts` selects the stale handles; `VelaWorkspaceHost`
+owns the `updateCode` calls. `updateCode` prepares the new source first, keeps
+input/prop values where the new script still declares them, takes new defaults
+where the old value sat on the old default, and restores the previous code on
+failure. After a successful update the host calls `ws.context().stateChanged()`
+so the workspace document persists the new source. The library never stores a
+source that does not compile: `validatePineSource` (`lib/pineCompile.ts`, the
+same `compilePine` the chart and scanner run; whitespace-only is rejected) gates
+Save, Save As, the AI draft save, LuxAlgo Add and import (JSON imports keep only
+valid items and report counts). A failure stores nothing, so the library and the
+chart copies stay unchanged and the caller reports the compiler's `Line N:`
+message (Save As keeps its dialog open); rename/duplicate are ungated because the
+source is unchanged (duplicate escapes quotes/backslashes in the title rewrite).
+Forward-only: an already-stored broken source stays until it is fixed and
+re-saved. The library is therefore compile-clean; a runtime-only failure on a
+specific symbol/timeframe stays possible and is handled by the existing
+`updateCode` rollback. The stored snapshot stays the
+fallback for a deleted library item, and `screener-pine` (the applied editor
+buffer) is separate and never updated by this path. The custom
 window lists these from app state and native indicators from
 `cell.libraryRows()`. There is no `setIndicators` call and no Vela manifest for
 user scripts. `lib/velaScripts.ts` persists the external scripts per cell (the
@@ -557,11 +582,21 @@ reload; keep that handler registered before any workspace is constructed.
 watches `.vela-ind-dialog` and `.vela-dialog--settings` and injects the shared
 `SettingsTemplateMenu` into their footers, keeping the native Reset defaults in
 the DOM but hidden. Templates live in `screener.settingsTemplates.v1`, scoped:
-`indicator:<native|source-hash>` stores input deltas plus prop overrides; `chart`
+native `indicator:native:<type>`; saved scripts `indicator:saved:<libraryId>`;
+the applied `screener-pine` and other external scripts
+`indicator:script:<source hash>`; `indicator:title:<lowercase title>` is the
+fallback. Indicator scopes store input deltas plus prop overrides; `chart`
 stores the renderer config and the cell `requestedPriceStyle` so the chart type
-survives a reload. Indicator dialogs keep a working copy and commit on OK, so
-Save commits before capturing; chart settings are live, so the host adds
-Cancel/OK and Cancel restores the open-time config plus requestedPriceStyle. On
+survives a reload. Schema 2 (`src/lib/migrations/2-saved-indicator-templates.ts`)
+copies existing `indicator:script:<hash>` templates onto `indicator:saved:<id>`
+by finding the saved id behind that source in the library, every
+`screener-v2:ws:*` document and `screener.layouts.v1` states. It copies, never
+moves; merges by name without overwriting an existing target template; fans one
+hash out to every matching saved id; and is idempotent. Old scopes stay valid
+for the applied script and for charts whose library item is gone. Indicator
+dialogs keep a working copy and commit on OK, so Save commits before capturing;
+chart settings are live, so the host adds Cancel/OK and Cancel restores the
+open-time config plus requestedPriceStyle. On
 Vela 0.10.7 the chart footer uses `.vela-sd-btn`; the app marks its OK with
 `data-screener-primary` and styles it in `index.css`. Apply closes the dialog
 before writing so stale working values cannot win. The old
@@ -1265,6 +1300,9 @@ Useful browser probes:
   under `My scripts`; adding it there changes the on-chart count, and both the
   library and the applied entry survive a reload. The native `Indicators` button
   opens this window, not Vela's picker; `/` opens it too.
+- A broken editor buffer + Save shows the compiler's `Line N:` error and leaves
+  the library and chart copies unchanged; fixing it and saving updates every
+  copy and keeps the saved-id template.
 - The `Indicators` window is a three-pane picker: `Yours` / `Built-in` /
   `Library` on the left, results in the middle, details on the right. Searching
   `rsi` lists `My scripts` and built-ins before Library cards; `Discover` shows
@@ -1275,6 +1313,9 @@ Useful browser probes:
   (`saved-<id>:<instance>`) and two legend rows. `On chart` stays visible but
   Add remains enabled; both copies survive reload and reload restores their
   names.
+- Two tabs hold the same saved id with different source snapshots; after a
+  reload the stale tab's handle runs the library source, and the settings
+  dialog on both tabs lists the same saved template and applies it.
 - `Favorites` and `Recent` persist at `screener.indicators.picker.v1`; `F`
   toggles the selected favorite, `Enter` adds and closes, `Ctrl/⌘+Enter` adds
   and keeps the window open, `Esc` closes. `Bring a script` imports a `.pine`

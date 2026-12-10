@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
@@ -61,6 +62,7 @@ import {
   savedLibraryId,
 } from '../lib/indicatorState';
 import { PINE_ID, rememberScriptName } from '../lib/velaScripts';
+import { savedScriptUpdates } from '../lib/savedScripts';
 import '../lib/velaScale';
 import { velaDarkTheme, velaLightTheme } from '../lib/velaTheme';
 import { stripChartDefaultsInState, stripWorkspaceDocument } from '../lib/velaChartConfig';
@@ -766,6 +768,20 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
     onPineRemovedRef.current = onPineRemoved;
     const savedScriptsRef = useRef(savedScripts);
     savedScriptsRef.current = savedScripts;
+    // The library item is the source of truth for its chart copies; updateCode
+    // re-runs in place, keeps inputs and restores the old code on failure.
+    const syncSavedScripts = useCallback(() => {
+      const ws = wsRef.current;
+      if (!ws) return;
+      const scripts = savedScriptsRef.current;
+      for (const cell of ws.cells()) {
+        for (const update of savedScriptUpdates(cell.instances, scripts)) {
+          void update.handle.updateCode(update.source).then((result) => {
+            if (result.ok && wsRef.current === ws) ws.context().stateChanged();
+          });
+        }
+      }
+    }, []);
     const activeRef = useRef(active);
     activeRef.current = active;
     const pineEnginesRef = useRef<Set<PineEngine>>(new Set());
@@ -1033,6 +1049,10 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
     }, [tab.id]);
 
     useEffect(() => {
+      syncSavedScripts();
+    }, [savedScripts, syncSavedScripts]);
+
+    useEffect(() => {
       setScreenshotTarget(tab.id, () => wsRef.current?.downloadScreenshot());
       return () => setScreenshotTarget(tab.id, null);
     }, [tab.id]);
@@ -1148,6 +1168,9 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
           } catch (cause) {
             return { ...empty, error: cause instanceof Error ? cause.message : String(cause) };
           }
+          // Restored saved handles carry the snapshot's source; switch them to
+          // the current library source before the Pine swap.
+          syncSavedScripts();
           // The applied script is app-owned and absent from the document; drop
           // the previous one, then reapply the snapshot's script if it has one.
           // The removal is a swap, not a user delete: keep the tab's stored
