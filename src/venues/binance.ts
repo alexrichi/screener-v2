@@ -1,5 +1,4 @@
 import {
-  BinanceHttpError,
   binanceUsedWeight,
   fetchKlines,
   fetchSymbolMeta,
@@ -63,12 +62,9 @@ export class BinanceVenueAdapter implements VenueAdapter {
       this.limiter.observe('weight', binanceUsedWeight('perp'));
       return value;
     } catch (error) {
-      if (error instanceof BinanceHttpError && (error.status === 429 || error.status === 418)) {
-        const banned = error.status === 418;
-        const retryAfterMs = error.retryAfterMs || (banned ? 120_000 : 60_000);
-        if (banned) this.limiter.banFor(retryAfterMs);
-        else this.limiter.pauseFor(retryAfterMs);
-        throw new VenueRateLimitError(error.message, { banned, retryAfterMs });
+      if (error instanceof VenueRateLimitError) {
+        if (error.options.banned) this.limiter.banFor(error.options.retryAfterMs);
+        else this.limiter.pauseFor(error.options.retryAfterMs);
       }
       throw error;
     }

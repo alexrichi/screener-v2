@@ -32,6 +32,7 @@
     "@luxalgo/vela": "^0.11.2",
     "@siebly/hyperliquid-api": "^1.0.5",
     "ai": "^7.0.162",
+    "binance": "^3.7.0",
     "bitget-api": "^3.3.0",
     "bybit-api": "^4.9.0",
     "class-variance-authority": "^0.7.1",

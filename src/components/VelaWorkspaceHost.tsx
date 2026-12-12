@@ -44,7 +44,7 @@ import type {
   VenueId,
   WorkspaceTab,
 } from '../types';
-import { chartSymbol, spotSymbol } from '../lib/binance';
+import { chartSymbol, spotSymbol } from '../lib/symbols';
 import { toast } from 'sonner';
 import type { LayoutApplyReport, LayoutCapture, LayoutPine } from '../lib/layouts';
 import { scanAlertSites, scriptTitle, type AlertDraft } from '../lib/alertSites';

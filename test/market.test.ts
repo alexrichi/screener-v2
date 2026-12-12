@@ -6,7 +6,7 @@ import {
   isTradablePerp,
   spotSymbol,
   symbolLabel,
-} from '../src/lib/binance';
+} from '../src/lib/symbols';
 import {
   formatCompact,
   formatFunding,

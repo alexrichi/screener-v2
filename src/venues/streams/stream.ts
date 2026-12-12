@@ -1,5 +1,5 @@
 import { WebSocket } from 'ws';
-import { binanceInterval } from '../../lib/binance';
+import { binanceInterval } from '../../lib/symbols';
 import type { Instrument, Unsubscribe, VenueBar } from '../types';
 
 /**

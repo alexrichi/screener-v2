@@ -7,7 +7,7 @@ import type {
 } from '../types';
 import { addAlertRule, defaultNotifyPrefs, updateAlertRule } from '../lib/alerts';
 import { alertDraftFromRule, type AlertDraft } from '../lib/alertSites';
-import { spotSymbol } from '../lib/binance';
+import { spotSymbol } from '../lib/symbols';
 import { fetchTelegramStatus, telegramConfigured } from '../lib/telegram';
 import { timeframeLabel } from '../lib/timeframe';
 import { Modal } from '../ui/overlays';

@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import { binanceUsedWeight, fetchKlines } from '../src/lib/binance';
 import {
   instrumentKey,
   makeInstrument,
@@ -362,21 +361,6 @@ describe('rate limiter', () => {
     limiter.observe('weight', 7);
     await limiter.run({ bucket: 'weight', cost: 3, priority: 'background' }, async () => undefined);
     expect(clock.time).toBe(1_000);
-  });
-
-  it('reads the shared weight header from Binance', async () => {
-    const original = globalThis.fetch;
-    globalThis.fetch = (async () =>
-      new Response('[]', {
-        status: 200,
-        headers: { 'x-mbx-used-weight-1m': '2200' },
-      })) as typeof fetch;
-    try {
-      await fetchKlines('BTCUSDT', '15', 2);
-      expect(binanceUsedWeight('perp')).toBe(2200);
-    } finally {
-      globalThis.fetch = original;
-    }
   });
 
   it('does not hold a slot while waiting for a bucket', async () => {

@@ -46,7 +46,7 @@ import {
 } from './lib/releaseNotes';
 import changelog from '../CHANGELOG.md?raw';
 import { layoutLabel } from './lib/format';
-import { symbolLabel } from './lib/binance';
+import { symbolLabel } from './lib/symbols';
 import { timeframeLabel } from './lib/timeframe';
 import {
   MAX_LAYOUTS,
