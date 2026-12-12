@@ -45,7 +45,9 @@ round "should work" up to "works".
 For anything beyond a trivial edit:
 
 1. **Understand before touching code.** Trace the actual flow through `App.tsx`,
-   `VelaWorkspaceHost.tsx`, `lib/binance.ts`, and the component the request touches.
+   `VelaWorkspaceHost.tsx`, the venue adapter under `src/venues/`, and the component the
+   request touches. UI ticker helpers live in `lib/symbols.ts`; `lib/binance.ts` is the
+   Node-only Binance SDK transport.
    The output of this step is where the change belongs and what the real decisions are.
 
 2. **Settle open decisions before implementing.** Research first, recommend a default,
@@ -119,9 +121,14 @@ src/
     SettingsDialog.tsx            per-venue watch thresholds, metrics timeframe,
                                   scan defaults, updater preferences
   hooks/
-    useScreener.ts                server-owned screener: snapshot, WS patches, viewport, config
+    useScreener.ts                server-owned screener: snapshot, WS patches, viewport, config;
+                                  re-emits screener/alert frames on the app bus
     useOrderFlow.ts               one live /orderflow socket per panel; symbol and venue follow
     useDictation.ts               microphone recording and sidecar transcription
+  events/
+    bus.ts                        typed synchronous event bus: exact names, trailing `.*`,
+                                  unsubscribe-returning `on`, per-handler error isolation
+    catalog.ts                    AppEventMap: screener and alert domain events
   lib/
     ai/debug.worker.ts            disposable pine-engine debug run over sidecar bars
     ai/debugRun.ts                debug worker lifecycle and timeout
@@ -132,12 +139,14 @@ src/
     ai/target.ts                  script/chart target carried by AI tool calls
     ai/uiChats.ts                 assistant-ui sessions, migration, groups, title fallback
     utils.ts                      shadcn `cn` helper for registry components
+    appBus.ts                     renderer singleton event bus + useAppEvent
+    symbols.ts                    browser-safe ticker/label helpers; UI imports this
     alerts.ts                     app-owned alert rules and history: replay
                                   ingest, clearedAt watermark, unread badge
     orderflow.ts                  shared order-flow types, book/trade merge, grouping,
                                   settings and the panel reducer
-    binance.ts                    public spot and USDⓈ-M REST, symbol/timeframe
-                                  mapping, klines
+    binance.ts                    Node-only Binance SDK transport: exchange info,
+                                  tickers, klines, used-weight observation
     format.ts                     price, percent, volume, funding, layout labels
     indicatorLibrary.ts           .pine library model, storage key, validators, import
     indicatorState.ts             saved instance ids, input deltas, stored-script validation
@@ -187,18 +196,21 @@ src/
     venueIcons.tsx                shared exchange icons and Vela picker CSS hook
     rateLimit.ts                  venue-agnostic weight/request gate
     registry.ts                   adapter registry
-    binance.ts                    Binance public-data adapter
+    binance.ts                    Binance public-data adapter (siebly binance)
+    binanceLimits.ts              USD-M weight policy, browser-safe
+    streams/                      shared kline stream runtime (raw WS, Binance, polling)
     okx.ts                        OKX public-data adapter (siebly okx-api)
     bybit.ts                      Bybit public-data adapter (siebly bybit-api)
     bitget.ts                     Bitget public-data adapter (siebly bitget-api)
-    hyperliquid.ts                Hyperliquid public info adapter
-    coinbase.ts                   Coinbase Exchange spot adapter
+    hyperliquid.ts                Hyperliquid public info adapter (siebly hyperliquid-api)
+    coinbase.ts                   Coinbase Exchange spot adapter (siebly coinbase-api)
     sidecar.ts                    HTTP client for the venue sidecar
     sidecarStream.ts              browser WebSocket client for live venue bars
     vela.ts                       Vela DataProvider for one venue, backed by the sidecar
     fake.ts                       deterministic conformance adapter
 sidecar/
   server.ts                       public-data HTTP + WebSocket server; one hub per venue
+  core.ts                         createScreenerCore: adapters, hubs, streams, services (headless)
   ai.ts                           AI key-injecting proxy for an OpenAI-compatible model
   alerts.ts                       process-owned AlertService: armed rules on closed
                                   bars, alerts.json cache/log, replay, PineSession
@@ -212,10 +224,6 @@ sidecar/
     service.ts                    peer resolution, chart-venue clip, step grouping,
                                   10 Hz combined ladder and trade fan-out
   screener.ts                     server-owned watched table: activation, warm-up, metrics, patches
-  stream.ts                       Binance spot and futures kline WS plus a REST-polling
-                                  stream for venues without a WS feed
-  ws.ts                           generic ref-counted venue WebSocket stream
-  venueStreams.ts                 OKX / Bybit / Bitget / Hyperliquid subscription specs
 electron/
   main.cjs                        desktop shell: sidecar child, one static server,
                                   window map with windows.json restore, per-sender
@@ -1033,8 +1041,8 @@ identity is `venue:kind:nativeId`; display is `BTCUSDT.P` for perps and
 `BTCUSDT` / `BTC/USD` for spot. API requests use `nativeId`, Vela uses
 `velaSymbol`. Binance runs as two venues: `binance` serves USDⓈ-M perpetuals
 (`BINANCE:BTCUSDT.P`, `src/venues/binance.ts`) and `binance_spot` serves spot
-(`BINANCE.SPOT:BTCUSDT`, `src/venues/binanceSpot.ts`), each with its own
-endpoints, page caps, `RateLimiter` and `x-mbx-used-weight-1m` observation
+(`BINANCE.SPOT:BTCUSDT`, `src/venues/binanceSpot.ts`), each with its own SDK
+client, page caps, `RateLimiter` and `x-mbx-used-weight-1m` observation
 (2400 vs 6000 weight per minute). The venue id stays `binance_spot`; the Vela
 provider name is `VenueCatalogEntry.velaName` (`binance.spot`), used for the
 provider map, the symbol prefix and the picker badge CSS (`velaNameOf` and
@@ -1042,9 +1050,13 @@ provider map, the symbol prefix and the picker badge CSS (`velaNameOf` and
 `BINANCE:BTCUSDT` spot symbol is converted to `BINANCE.SPOT:BTCUSDT` by the
 startup migration, not while rendering. Vela's symbol grammar allows only
 `[A-Za-z0-9_.]` in a provider prefix, so the spot prefix uses `.`, not `-`.
-Spot tickers and klines
-use `api.binance.com/api/v3`, futures use `fapi.binance.com/fapi/v1`; each
-venue has its own kline stream and order-flow feed. Rate limits are declared per adapter and enforced by
+Every adapter uses the siebly SDK as its REST transport (`okx-api`, `bybit-api`,
+`bitget-api`, `coinbase-api`, `@siebly/hyperliquid-api`, `binance`); the SDK's
+own queue/retry is not used. Each adapter sets a 20 s request timeout, maps SDK
+responses at its boundary and wraps every call in its own `RateLimiter`. Kline
+streams are adapter-owned: `createStream(fetchLatest)` returns a `BarsStream`
+from `src/venues/streams`; the raw socket specs live in the adapters and
+Coinbase uses polling. Each venue also owns its order-flow feed. Rate limits are declared per adapter and enforced by
 `RateLimiter`: a weighted token bucket (`burst = limit`, continuous refill)
 with one scheduler. Under budget requests go immediately; over budget they are
 paced evenly. Waiting for a bucket never holds a concurrency slot, and
@@ -1053,18 +1065,30 @@ paced evenly. Waiting for a bucket never holds a concurrency slot, and
 usage per window, so the full starting bucket cannot spend two windows' worth in
 the first minute. Background work stops at 90% of a window's budget and
 interactive work may spend the rest, so a screener cold start or a scan cannot
-starve live charts. Binance's `x-mbx-used-weight-1m` header feeds
-`RateLimiter.observe`: that IP-wide number counts as already spent in the
+starve live charts. Binance's SDK
+`getRateLimitStates()['x-mbx-used-weight-1m']` feeds `RateLimiter.observe`: that IP-wide number counts as already spent in the
 current window, and at 90% background work waits for the next window while
 charts keep the tail; only a real 429 pauses every priority. An observation
 that lands right after a window boundary is ignored because it belongs to the
 closing window. Hyperliquid uses a
 single `weight` bucket (`1200/min`):
 `meta` / `metaAndAssetCtxs` cost 20, `candleSnapshot` costs 20 plus one per 60
-returned candles, debited after the response. Binance keeps its per-request
+returned candles, debited after the response; candles go through
+`submitRawInfoRequest`, so the SDK's `getCandles` metadata preload is not
+repeated. Binance keeps its per-request
 klines weight and ticker weight 50. Trading credentials and SDKs belong in the
-future sidecar, not the browser. Use the fake adapter for contract tests; do
+sidecar, not the browser. Use the fake adapter for contract tests; do
 not add `if (venue === ...)` branches to UI code.
+
+**The app event bus is the renderer spine.** `src/events/catalog.ts` is the
+typed catalog; `src/events/bus.ts` is a synchronous bus with trailing `.*`
+wildcards, unsubscribe-returning `on`, per-handler error isolation and `onAny`
+for the transport bridge. `src/lib/appBus.ts` is the renderer singleton and
+`useAppEvent`; `useScreener` re-emits `screener.snapshot`, `screener.patch` and
+the parsed `alerts.*` frames. Domain events only: bars, table rows and order
+flow stay in their batched frames. New names are additive; a breaking payload
+takes a new name. The sidecar publishes the same catalog over `bus.event` as it
+migrates.
 
 **Charts may show the forming candle; the scanner never does.** `fetchKlines`
 drops the forming candle using `closeTime <= Date.now()` unless the caller passes
@@ -1072,7 +1096,7 @@ drops the forming candle using `closeTime <= Date.now()` unless the caller passe
 scanner and the default `fetchBars` path do not.
 
 **Timeframes arrive in several spellings.** Vela and Pine send canonical keys
-(`15`, `60`, `D`) or aliases (`1D`, `4H`, `1h`); `binanceInterval` normalizes
+(`15`, `60`, `D`) or aliases (`1D`, `4H`, `1h`); `binanceInterval` (`lib/symbols.ts`) normalizes
 them, with `1M` = month and `1m` = minute. Aggregated frames the venue does not
 serve natively (`45`, `180`) are unsupported until the sidecar builds them.
 
@@ -1555,13 +1579,16 @@ have executed the check that proves it through the same surface the user uses.
 ## Code ground rules
 
 - **TypeScript is strict.** Avoid `any`; when an external response is untrusted,
-  normalize it at the boundary in `lib/binance.ts` and keep typed app shapes in
-  `types.ts`.
+  normalize it at the adapter boundary (`lib/binance.ts` for Binance, the SDK
+  client mapping for the other venues) and keep typed app shapes in `types.ts`.
+  UI-only ticker helpers live in `lib/symbols.ts`.
 - **Use the existing UI kit.** `ui/primitives.tsx` has buttons, inputs, selects,
   segmented controls, badges, progress, and spinners; `ui/overlays.tsx` has the
   dialog and popover. Do not add a second button style or a one-off modal.
-- **Keep data access in one place.** Components do not call Binance directly.
-  `lib/binance.ts` owns endpoints, mapping, caching, and candle normalization.
+- **Keep data access in one place.** Components do not call exchanges directly.
+  `lib/binance.ts` owns the Binance SDK transport, mapping, caching and candle
+  normalization; the other adapters do the same behind their SDK client, and
+  `src/venues/streams` owns the shared kline streaming runtime.
 - **Keep Vela imperative code in the host.** Table and Pine components call the
   `VelaWorkspaceHandle`; they do not reach into `VelaWorkspace` internals.
 - **Prefer public Vela seams.** Use `addExternalIndicator`, events, and workspace
