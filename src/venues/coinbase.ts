@@ -1,3 +1,4 @@
+import { CBExchangeClient } from 'coinbase-api';
 import { canonicalTimeframe, timeframeMs } from '../lib/timeframe';
 import { makeInstrument } from './instrument';
 import { RateLimiter, VenueRateLimitError } from './rateLimit';
@@ -12,8 +13,6 @@ import type {
   VenueTicker,
 } from './types';
 
-const BASE = 'https://api.exchange.coinbase.com';
-
 /** Coinbase Exchange public market data: 10 requests / second per IP. */
 export const COINBASE_RATE_LIMIT: RateLimitPolicy = {
   maxConcurrent: 4,
@@ -22,6 +21,8 @@ export const COINBASE_RATE_LIMIT: RateLimitPolicy = {
     { id: 'candles', type: 'requests', limit: 8, windowMs: 1_000 },
   ],
 };
+
+const REQUEST_TIMEOUT_MS = 20_000;
 
 const COINBASE_GRANULARITY: Record<string, number> = {
   '1': 60,
@@ -49,6 +50,30 @@ function number(value: string | number | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+/** The siebly client throws `{ code, message, body, headers }` for HTTP errors. */
+function errorStatus(error: unknown): number | null {
+  if (typeof error !== 'object' || error === null) return null;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'number' ? code : null;
+}
+
+function isRateLimit(error: unknown): boolean {
+  if (error instanceof VenueRateLimitError) return true;
+  if (errorStatus(error) === 429) return true;
+  const message = error instanceof Error ? error.message : String(error);
+  return /rate limit|too many requests/i.test(message);
+}
+
+function retryAfterMs(error: unknown): number {
+  const headers =
+    typeof error === 'object' && error !== null
+      ? (error as { headers?: Record<string, string> }).headers
+      : undefined;
+  const value = headers?.['retry-after'] ?? headers?.['Retry-After'];
+  const seconds = Number(value);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1_000 : 1_000;
+}
+
 interface CoinbaseProduct {
   id: string;
   base_currency: string;
@@ -68,6 +93,51 @@ interface CoinbaseStats {
 
 type CoinbaseCandle = [number, number, number, number, number, number];
 
+export function coinbaseInstrument(row: CoinbaseProduct): Instrument {
+  return makeInstrument({
+    venue: 'coinbase',
+    nativeId: row.id,
+    base: row.base_currency,
+    quote: row.quote_currency,
+    kind: 'spot',
+    display: row.id,
+    velaSymbol: `COINBASE:${row.id}`,
+    pricePrecision: decimals(row.quote_increment),
+  });
+}
+
+export function coinbaseTicker(
+  instrument: Instrument,
+  stats: CoinbaseStats | undefined,
+): VenueTicker {
+  const day = stats?.stats_24hour;
+  const last = number(day?.last);
+  const open = number(day?.open);
+  const baseVolume = number(day?.volume);
+  return {
+    instrument,
+    last,
+    change24h: last != null && open ? ((last - open) / open) * 100 : null,
+    quoteVolume: last != null && baseVolume != null ? last * baseVolume : null,
+    funding: null,
+    nextFunding: null,
+  };
+}
+
+/** Coinbase candles are `[time, low, high, open, close, volume]`. */
+export function coinbaseBar(row: CoinbaseCandle, tfMs: number): VenueBar {
+  const openTime = Number(row[0]) * 1_000;
+  return {
+    openTime,
+    closeTime: openTime + tfMs - 1,
+    open: Number(row[3]),
+    high: Number(row[2]),
+    low: Number(row[1]),
+    close: Number(row[4]),
+    volume: Number(row[5]),
+  };
+}
+
 /** Coinbase spot products quoted in USD, USDC or USDT. */
 export class CoinbaseVenueAdapter implements VenueAdapter {
   readonly id = 'coinbase';
@@ -80,6 +150,8 @@ export class CoinbaseVenueAdapter implements VenueAdapter {
   };
   readonly rateLimit = COINBASE_RATE_LIMIT;
 
+  // Public endpoints only; no credentials. The SDK still signs private calls.
+  private readonly client = new CBExchangeClient({}, { timeout: REQUEST_TIMEOUT_MS });
   private readonly limiter = new RateLimiter(COINBASE_RATE_LIMIT);
   private instrumentsPromise: Promise<Instrument[]> | null = null;
 
@@ -88,32 +160,23 @@ export class CoinbaseVenueAdapter implements VenueAdapter {
     return new PollingBarsStream(fetchLatest);
   }
 
-  private async request<T>(
+  /** The SDK is the transport; the adapter's limiter stays the scheduler. */
+  private async call<T>(
     bucket: string,
-    path: string,
+    fn: () => Promise<T>,
     signal?: AbortSignal,
     priority?: RequestPriority,
   ): Promise<T> {
     try {
-      return await this.limiter.run({ bucket, cost: 1, signal, priority }, async () => {
-        const response = await fetch(`${BASE}${path}`, {
-          headers: { accept: 'application/json' },
-          signal,
-        });
-        if (!response.ok) {
-          if (response.status === 429) {
-            throw new VenueRateLimitError('Coinbase 429', {
-              banned: false,
-              retryAfterMs: 1_000,
-            });
-          }
-          throw new Error(`Coinbase ${response.status} for ${path}`);
-        }
-        return (await response.json()) as T;
-      });
+      return await this.limiter.run({ bucket, cost: 1, signal, priority }, fn);
     } catch (error) {
-      if (error instanceof VenueRateLimitError) {
-        this.limiter.pauseFor(error.options.retryAfterMs);
+      if (isRateLimit(error)) {
+        const retryAfter = retryAfterMs(error);
+        this.limiter.pauseFor(retryAfter);
+        throw new VenueRateLimitError('Coinbase rate limit', {
+          banned: false,
+          retryAfterMs: retryAfter,
+        });
       }
       throw error;
     }
@@ -121,9 +184,9 @@ export class CoinbaseVenueAdapter implements VenueAdapter {
 
   async listInstruments(signal?: AbortSignal): Promise<Instrument[]> {
     if (!this.instrumentsPromise) {
-      this.instrumentsPromise = this.request<CoinbaseProduct[]>(
+      this.instrumentsPromise = this.call<CoinbaseProduct[]>(
         'market',
-        '/products',
+        () => this.client.getAllTradingPairs(),
         signal,
       )
         .then((rows) =>
@@ -134,18 +197,7 @@ export class CoinbaseVenueAdapter implements VenueAdapter {
                 !row.trading_disabled &&
                 ['USD', 'USDC', 'USDT'].includes(row.quote_currency),
             )
-            .map((row) =>
-              makeInstrument({
-                venue: 'coinbase',
-                nativeId: row.id,
-                base: row.base_currency,
-                quote: row.quote_currency,
-                kind: 'spot',
-                display: row.id,
-                velaSymbol: `COINBASE:${row.id}`,
-                pricePrecision: decimals(row.quote_increment),
-              }),
-            ),
+            .map(coinbaseInstrument),
         )
         .catch((error) => {
           this.instrumentsPromise = null;
@@ -156,29 +208,19 @@ export class CoinbaseVenueAdapter implements VenueAdapter {
   }
 
   async fetchTickers(signal?: AbortSignal): Promise<VenueTicker[]> {
+    // One bulk call for every product; per-product stats would be hundreds of
+    // requests per poll and would starve the 8 req/s Coinbase budget.
     const [instruments, stats] = await Promise.all([
       this.listInstruments(signal),
-      this.request<Record<string, CoinbaseStats>>(
+      this.call<Record<string, CoinbaseStats>>(
         'market',
-        '/products/stats',
+        () => this.client.get('/products/stats'),
         signal,
       ),
     ]);
-    return instruments.map((instrument) => {
-      const day = stats[instrument.nativeId]?.stats_24hour;
-      const last = number(day?.last);
-      const open = number(day?.open);
-      const baseVolume = number(day?.volume);
-      return {
-        instrument,
-        last,
-        change24h: last != null && open ? ((last - open) / open) * 100 : null,
-        quoteVolume:
-          last != null && baseVolume != null ? last * baseVolume : null,
-        funding: null,
-        nextFunding: null,
-      };
-    });
+    return instruments.map((instrument) =>
+      coinbaseTicker(instrument, stats[instrument.nativeId]),
+    );
   }
 
   async fetchBars(
@@ -200,31 +242,21 @@ export class CoinbaseVenueAdapter implements VenueAdapter {
     while (remaining > 0) {
       const limit = Math.min(300, remaining);
       const start = Math.max(opts.from ?? 0, end - limit * tfMs);
-      const query = new URLSearchParams({
-        granularity: String(granularity),
-        start: new Date(start).toISOString(),
-        end: new Date(end).toISOString(),
-      });
-      const rows = await this.request<CoinbaseCandle[]>(
+      const rows = await this.call<CoinbaseCandle[]>(
         'candles',
-        `/products/${encodeURIComponent(instrument.nativeId)}/candles?${query.toString()}`,
+        () =>
+          this.client.getProductCandles({
+            product_id: instrument.nativeId,
+            granularity,
+            start: new Date(start).toISOString(),
+            end: new Date(end).toISOString(),
+          }),
         signal,
         opts.priority,
       );
       if (!Array.isArray(rows) || rows.length === 0) break;
       const mapped = rows
-        .map((row) => {
-          const openTime = Number(row[0]) * 1_000;
-          return {
-            openTime,
-            closeTime: openTime + tfMs - 1,
-            open: Number(row[3]),
-            high: Number(row[2]),
-            low: Number(row[1]),
-            close: Number(row[4]),
-            volume: Number(row[5]),
-          };
-        })
+        .map((row) => coinbaseBar(row, tfMs))
         .filter(
           (bar) =>
             (!confirmedOnly || bar.closeTime <= now) &&
