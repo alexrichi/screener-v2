@@ -3,6 +3,27 @@
 The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
+## 0.5.0 - 2026-12-13
+Commit: pending
+
+- Every venue REST transport now runs on the siebly SDKs (`binance`,
+  `okx-api`, `bybit-api`, `bitget-api`, `coinbase-api`,
+  `@siebly/hyperliquid-api`), with a 20 s timeout, venue error mapping and the
+  existing rate limiter. Binance reads `x-mbx-used-weight-1m` from the SDK's
+  rate-limit state; Hyperliquid keeps its own weight accounting and fetches
+  candles with one info request.
+- Kline streams are adapter-owned: each venue adapter returns its own
+  `BarsStream`, the shared runtime lives in `core/src/streams`, and Coinbase
+  uses the polling stream.
+- The headless market core is now the in-repo `core/` module
+  (`@screener/core`, linked with `file:core`): browser-safe types and helpers,
+  Node-only adapters, streams, hub and screener service. The app keeps the UI,
+  Electron shell and transport through re-export shims.
+- A typed renderer event bus carries `screener.snapshot`, `screener.patch` and
+  the parsed `alerts.*` frames; batched market data stays in its own frames.
+- The sidecar composition root is unchanged for users. No trading, auth or
+  backend code is included.
+
 ## 0.4.6 - 2026-12-06
 Commit: 65b993e
 
