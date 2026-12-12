@@ -1,7 +1,8 @@
-import { canonicalTimeframe } from './timeframe';
+import { MainClient, USDMClient, type KlineInterval } from 'binance';
+import { VenueRateLimitError } from '../venues/rateLimit';
+import { binanceInterval, isTradablePerp } from './symbols';
 
-const FUTURES = 'https://fapi.binance.com/fapi/v1';
-const SPOT = 'https://api.binance.com/api/v3';
+const REQUEST_TIMEOUT_MS = 20_000;
 
 interface BinanceExchangeSymbol {
   symbol: string;
@@ -17,17 +18,6 @@ interface BinanceExchangeSymbol {
 
 interface BinanceExchangeInfo {
   symbols: BinanceExchangeSymbol[];
-}
-
-export class BinanceHttpError extends Error {
-  constructor(
-    readonly status: number,
-    readonly retryAfterMs: number,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'BinanceHttpError';
-  }
 }
 
 interface BinanceTicker24h {
@@ -66,6 +56,11 @@ interface SymbolMeta {
 /** USDⓈ-M and spot are separate services with their own IP weight budgets. */
 export type BinanceMarketKind = 'spot' | 'perp';
 
+const clients = {
+  spot: new MainClient({}, { timeout: REQUEST_TIMEOUT_MS }),
+  perp: new USDMClient({}, { timeout: REQUEST_TIMEOUT_MS }),
+};
+
 let metaCache: Record<BinanceMarketKind, { at: number; rows: SymbolMeta[] } | null> = {
   spot: null,
   perp: null,
@@ -87,8 +82,10 @@ export function binanceUsedWeight(kind: BinanceMarketKind): number {
   return entry.minute === minute ? entry.value : 0;
 }
 
-function noteUsedWeight(response: Response, kind: BinanceMarketKind): void {
-  const header = Number(response.headers.get('x-mbx-used-weight-1m'));
+/** The SDK caches `x-mbx-used-weight-1m` for the last valid header it saw. */
+function noteUsedWeight(kind: BinanceMarketKind): void {
+  const states = clients[kind].getRateLimitStates();
+  const header = Number(states['x-mbx-used-weight-1m']);
   if (!Number.isFinite(header) || header <= 0) return;
   const minute = Math.floor(Date.now() / 60_000);
   const entry = usedWeight[kind];
@@ -99,30 +96,41 @@ function noteUsedWeight(response: Response, kind: BinanceMarketKind): void {
   entry.value = Math.max(entry.value, header);
 }
 
-async function fetchJson<T>(
-  url: string,
-  kind: BinanceMarketKind,
-  signal?: AbortSignal,
-): Promise<T> {
-  const response = await fetch(url, { signal });
-  noteUsedWeight(response, kind);
-  if (!response.ok) {
-    let detail = '';
-    try {
-      detail = (await response.text()).slice(0, 200);
-    } catch {
-      /* ignore */
-    }
-    const retryAfter = Number(response.headers.get('retry-after'));
-    const retryAfterMs =
-      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 0;
-    throw new BinanceHttpError(
-      response.status,
-      retryAfterMs,
-      `Binance ${response.status}${detail ? `: ${detail}` : ''}`,
-    );
+function isRateLimit(error: unknown): boolean {
+  if (error instanceof VenueRateLimitError) return true;
+  const code = (error as { code?: unknown }).code;
+  const message = (error as { message?: unknown }).message;
+  const text = typeof message === 'string' ? message : '';
+  return code === -1003 || /too many requests|way too many|banned/i.test(text);
+}
+
+function retryAfterMs(error: unknown): number {
+  const headers = (error as { headers?: Record<string, string> }).headers;
+  const value = Number(headers?.['retry-after'] ?? headers?.['Retry-After']);
+  return Number.isFinite(value) && value > 0 ? value * 1_000 : 0;
+}
+
+/** Map the SDK's exchange errors to the app's rate-limit error contract. */
+function rethrow(error: unknown): never {
+  if (isRateLimit(error)) {
+    const banned = /banned/i.test(String((error as { message?: unknown }).message ?? ''));
+    const retryAfter = retryAfterMs(error) || (banned ? 120_000 : 60_000);
+    throw new VenueRateLimitError('Binance rate limit', { banned, retryAfterMs: retryAfter });
   }
-  return (await response.json()) as T;
+  throw error;
+}
+
+async function call<T>(
+  kind: BinanceMarketKind,
+  fn: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    rethrow(error);
+  } finally {
+    noteUsedWeight(kind);
+  }
 }
 
 function decimalsFromTickSize(tickSize: string | undefined): number {
@@ -146,79 +154,17 @@ function numberOrNull(value: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-export function chartSymbol(symbol: string): string {
-  // A provider-prefixed ticker is authoritative; a bare ticker means the perp.
-  // Old stored symbols are converted by the startup migrator, not at read time.
-  if (symbol.includes(':')) return symbol;
-  return symbol.endsWith('.P') ? symbol : `${symbol}.P`;
-}
-
-export function spotSymbol(symbol: string): string {
-  if (symbol.includes(':')) return symbol;
-  return symbol.endsWith('.P') ? symbol.slice(0, -2) : symbol;
-}
-
-export function baseFromSymbol(symbol: string): string {
-  const at = symbol.indexOf(':');
-  const ticker = at >= 0 ? symbol.slice(at + 1) : symbol;
-  return spotSymbol(ticker).replace(/(USDT|USDC|BUSD|FDUSD)$/i, '');
-}
-
-/** Short tab label: `BTC` for `BTCUSDT`, `binance:BTCUSDT.P`, and `okx:BTC-USDT-SWAP`. */
-export function symbolLabel(symbol: string): string {
-  const at = symbol.indexOf(':');
-  if (at >= 0) {
-    const native = symbol.slice(at + 1);
-    const dash = native.indexOf('-');
-    if (dash > 0) return native.slice(0, dash);
-    return baseFromSymbol(native);
-  }
-  return baseFromSymbol(symbol);
-}
-
-export function binanceInterval(timeframe: string): string {
-  const map: Record<string, string> = {
-    '1': '1m',
-    '3': '3m',
-    '5': '5m',
-    '15': '15m',
-    '30': '30m',
-    '60': '1h',
-    '120': '2h',
-    '240': '4h',
-    '360': '6h',
-    '480': '8h',
-    '720': '12h',
-    D: '1d',
-    W: '1w',
-    M: '1M',
-  };
-  const interval = map[canonicalTimeframe(timeframe)];
-  if (!interval) throw new Error(`Unsupported timeframe: ${timeframe}`);
-  return interval;
-}
-
-/** A USDⓈ-M perpetual, including Binance's TradFi (equity and commodity) perps. */
-export function isTradablePerp(row: {
-  contractType?: string;
-  quoteAsset: string;
-  status: string;
-}): boolean {
-  return (
-    (row.contractType === 'PERPETUAL' || row.contractType === 'TRADIFI_PERPETUAL') &&
-    row.quoteAsset === 'USDT' &&
-    row.status === 'TRADING'
-  );
-}
-
 export async function fetchSymbolMeta(
   kind: BinanceMarketKind,
   signal?: AbortSignal,
 ): Promise<SymbolMeta[]> {
   const cached = metaCache[kind];
   if (cached && Date.now() - cached.at < META_TTL_MS) return cached.rows;
-  const base = kind === 'spot' ? SPOT : FUTURES;
-  const info = await fetchJson<BinanceExchangeInfo>(`${base}/exchangeInfo`, kind, signal);
+  const info = (await call(kind, () =>
+    kind === 'spot'
+      ? (clients.spot.getExchangeInfo() as unknown as Promise<BinanceExchangeInfo>)
+      : (clients.perp.getExchangeInfo() as unknown as Promise<BinanceExchangeInfo>),
+  )) as unknown as BinanceExchangeInfo;
   const rows: SymbolMeta[] = [];
   if (kind === 'perp') {
     for (const s of info.symbols) {
@@ -284,18 +230,16 @@ export async function fetchUniverse(
   const fundingBySymbol = new Map<string, BinancePremiumIndex>();
   const meta = await fetchSymbolMeta(kind, signal);
   if (kind === 'perp') {
-    const [futuresTickers, premium] = await Promise.all([
-      fetchJson<BinanceTicker24h[]>(`${FUTURES}/ticker/24hr`, kind, signal),
-      fetchJson<BinancePremiumIndex[]>(`${FUTURES}/premiumIndex`, kind, signal),
-    ]);
+    const [futuresTickers, premium] = (await Promise.all([
+      call('perp', () => clients.perp.get24hrChangeStatistics()),
+      call('perp', () => clients.perp.getMarkPrice()),
+    ])) as unknown as [BinanceTicker24h[], BinancePremiumIndex[]];
     for (const ticker of futuresTickers) tickerByKey.set(`perp:${ticker.symbol}`, ticker);
     for (const entry of premium) fundingBySymbol.set(entry.symbol, entry);
   } else {
-    const spotTickers = await fetchJson<BinanceTicker24h[]>(
-      `${SPOT}/ticker/24hr`,
-      kind,
-      signal,
-    );
+    const spotTickers = (await call('spot', () =>
+      clients.spot.get24hrChangeStatistics(),
+    )) as unknown as BinanceTicker24h[];
     for (const ticker of spotTickers) tickerByKey.set(`spot:${ticker.symbol}`, ticker);
   }
 
@@ -349,20 +293,27 @@ export async function fetchKlines(
   signal?: AbortSignal,
   opts: KlineOptions = {},
 ): Promise<PineBar[]> {
-  const interval = binanceInterval(timeframe);
+  const interval = binanceInterval(timeframe) as KlineInterval;
   const kind = opts.kind ?? 'perp';
-  const base = kind === 'spot' ? SPOT : FUTURES;
   const maxPage = kind === 'spot' ? 1000 : 1500;
   const limit = Math.min(maxPage, Math.max(2, bars + (opts.includeForming ? 0 : 1)));
-  const query = new URLSearchParams({
-    symbol,
-    interval,
-    limit: String(limit),
-  });
-  if (opts.from != null) query.set('startTime', String(Math.floor(opts.from)));
-  if (opts.to != null) query.set('endTime', String(Math.floor(opts.to)));
-  const url = `${base}/klines?${query.toString()}`;
-  const raw = await fetchJson<Array<Array<string | number>>>(url, kind, signal);
+  const raw = (await call(kind, () =>
+    kind === 'spot'
+      ? clients.spot.getKlines({
+          symbol,
+          interval,
+          limit,
+          ...(opts.from != null ? { startTime: Math.floor(opts.from) } : {}),
+          ...(opts.to != null ? { endTime: Math.floor(opts.to) } : {}),
+        })
+      : clients.perp.getKlines({
+          symbol,
+          interval,
+          limit,
+          ...(opts.from != null ? { startTime: Math.floor(opts.from) } : {}),
+          ...(opts.to != null ? { endTime: Math.floor(opts.to) } : {}),
+        }),
+  )) as unknown as Array<Array<string | number>>;
   const now = Date.now();
   const parsed = raw
     .map((row) => ({

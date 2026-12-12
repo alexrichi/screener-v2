@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import type { MarketRow, VenueId, WorkspaceTab } from '../types';
-import { symbolLabel } from '../lib/binance';
+import { symbolLabel } from '../lib/symbols';
 import { formatClock, formatPrice, layoutLabel } from '../lib/format';
 import { APP_VERSION, BUILD_VERSION } from '../lib/buildVersion';
 import { openVelaPanel } from '../lib/velaPanels';

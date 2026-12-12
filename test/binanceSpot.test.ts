@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chartSymbol, spotSymbol } from '../src/lib/binance';
+import { chartSymbol, spotSymbol } from '../src/lib/symbols';
 import { sameVelaSymbol } from '../src/venues/instrument';
 import { BinanceSpotVenueAdapter } from '../src/venues/binanceSpot';
 import {

@@ -1,6 +1,6 @@
 import { Download, ExternalLink, Upload } from 'lucide-react';
 import type { LayoutItem } from '../lib/layouts';
-import { symbolLabel } from '../lib/binance';
+import { symbolLabel } from '../lib/symbols';
 import { layoutLabel } from '../lib/format';
 import { Button, IconButton } from '../ui/primitives';
 import { Modal } from '../ui/overlays';
