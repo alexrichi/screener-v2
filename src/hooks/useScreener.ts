@@ -20,7 +20,8 @@ import {
   refreshAlertRules,
   subscribeAlertRules,
 } from '../lib/alerts';
-import { runnerRules } from '../lib/alertRules';
+import { parseAlertEvents, runnerRules } from '../lib/alertRules';
+import { appBus } from '../lib/appBus';
 import { toast } from 'sonner';
 
 const reportedRuleErrors = new Set<string>();
@@ -111,6 +112,10 @@ export function useScreener({ config }: Options) {
             | { op: 'alerts.error'; ruleId?: string; error?: string };
           if (message.op === 'screener.snapshot') {
             applySnapshot(message);
+            appBus.emit('screener.snapshot', {
+              rows: message.rows,
+              status: message.status,
+            });
           } else if (message.op === 'screener.patch') {
             // The sidecar's venue config is shared; another window can widen it.
             setRows((current) =>
@@ -121,15 +126,23 @@ export function useScreener({ config }: Options) {
             );
             setStatus(message.status);
             setLoading(false);
+            const { op: _op, ...patch } = message;
+            appBus.emit('screener.patch', patch);
           } else if (message.op === 'alerts.event') {
             pushRuleEvents(message.events);
+            appBus.emit('alert.event', parseAlertEvents(message.events, 100));
           } else if (message.op === 'alerts.replay') {
+            appBus.emit('alert.replay', parseAlertEvents(message.events, 500));
             const added = pushReplayEvents(message.events);
             if (added > 0) {
               toast.info(`${added} alert${added === 1 ? '' : 's'} while you were away`);
             }
           } else if (message.op === 'alerts.warning') {
             const ruleId = message.ruleId ?? 'unknown';
+            appBus.emit('alert.warning', {
+              ruleId,
+              message: message.message ?? 'A request series returned no bars',
+            });
             const rule = alertRules().find((item) => item.id === ruleId);
             // A stale on-disk rule must not surface a warning the UI cannot arm.
             if (!rule) return;
@@ -140,6 +153,11 @@ export function useScreener({ config }: Options) {
               toast.warning(`Alert data missing: ${rule.name}`, { description: text });
             }
           } else if (message.op === 'alerts.error') {
+            const ruleId = message.ruleId ?? 'unknown';
+            appBus.emit('alert.error', {
+              ruleId,
+              error: message.error ?? 'The alert could not be evaluated',
+            });
             // Keyed by the rule's own updatedAt: a reconnect never repeats an
             // error, an edited rule reports its new failure once.
             const rule = alertRules().find((item) => item.id === (message.ruleId ?? ''));
