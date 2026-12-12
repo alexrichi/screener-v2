@@ -10,7 +10,7 @@ import {
 import { findPineInstrument } from '../src/lib/pineVela/seriesHost';
 import { FakeVenueAdapter } from '../src/venues/fake';
 import { parseOkxFunding, okxErrorInfo } from '../src/venues/okx';
-import { klineToBar } from '../sidecar/stream';
+import { klineToBar } from '../src/venues/streams';
 import { VenueRegistry } from '../src/venues/registry';
 import { hyperliquidWeight } from '../src/venues/hyperliquid';
 import type { VenueAdapter, VenueBar } from '../src/venues/types';

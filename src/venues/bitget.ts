@@ -2,6 +2,12 @@ import { RestClientV2 } from 'bitget-api';
 import { canonicalTimeframe, timeframeMs } from '../lib/timeframe';
 import { makeInstrument } from './instrument';
 import { RateLimiter, VenueRateLimitError } from './rateLimit';
+import {
+  VenueKlineStream,
+  type BarsStream,
+  type KlineFetcher,
+  type WsSpec,
+} from './streams';
 import type {
   Instrument,
   RateLimitPolicy,
@@ -68,6 +74,70 @@ function toBar(row: BitgetCandle, timeframe: string): VenueBar {
   };
 }
 
+const BITGET_CHANNELS: Record<string, string> = {
+  '1': 'candle1m',
+  '3': 'candle3m',
+  '5': 'candle5m',
+  '15': 'candle15m',
+  '30': 'candle30m',
+  '60': 'candle1H',
+  '120': 'candle2H',
+  '240': 'candle4H',
+  '360': 'candle6H',
+  '720': 'candle12H',
+  D: 'candle1D',
+  W: 'candle1W',
+  M: 'candle1M',
+};
+
+function bitgetArgs(tokens: string[]): Array<{
+  instType: 'USDT-FUTURES';
+  channel: string;
+  instId: string;
+}> {
+  return tokens.map((token) => {
+    const [channel, instId] = token.split('|');
+    return { instType: 'USDT-FUTURES', channel: channel!, instId: instId! };
+  });
+}
+
+const BITGET_STREAM: WsSpec = {
+  label: 'bitget',
+  url: 'wss://ws.bitget.com/v2/ws/public',
+  batchSize: 50,
+  token(instrument: Instrument, timeframe: string): string {
+    const channel = BITGET_CHANNELS[canonicalTimeframe(timeframe)];
+    if (!channel) throw new Error(`Unsupported timeframe: ${timeframe}`);
+    return `${channel}|${instrument.nativeId}`;
+  },
+  subscribe: (tokens) => ({ op: 'subscribe', args: bitgetArgs(tokens) }),
+  unsubscribe: (tokens) => ({ op: 'unsubscribe', args: bitgetArgs(tokens) }),
+  parse(raw) {
+    const message = JSON.parse(raw) as {
+      arg?: { channel?: string; instId?: string };
+      data?: string[][];
+    };
+    if (!message.arg?.channel || !message.arg.instId || !Array.isArray(message.data)) {
+      return [];
+    }
+    const token = `${message.arg.channel}|${message.arg.instId}`;
+    const row = message.data[message.data.length - 1];
+    if (!row) return [];
+    return [
+      {
+        token,
+        openTime: Number(row[0]),
+        open: Number(row[1]),
+        high: Number(row[2]),
+        low: Number(row[3]),
+        close: Number(row[4]),
+        volume: Number(row[5]),
+      },
+    ];
+  },
+  ping: { everyMs: 25_000, message: 'ping' },
+};
+
 /** Bitget USDT-margined perpetual adapter on the siebly V2 SDK. */
 export class BitgetVenueAdapter implements VenueAdapter {
   readonly id = 'bitget';
@@ -83,6 +153,10 @@ export class BitgetVenueAdapter implements VenueAdapter {
   private readonly client = new RestClientV2();
   private readonly limiter = new RateLimiter(BITGET_RATE_LIMIT);
   private instrumentsPromise: Promise<Instrument[]> | null = null;
+
+  createStream(fetchLatest: KlineFetcher): BarsStream {
+    return new VenueKlineStream(BITGET_STREAM, fetchLatest);
+  }
 
   private async request<T>(
     bucket: string,

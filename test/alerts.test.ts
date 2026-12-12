@@ -29,7 +29,7 @@ import {
 } from '../src/lib/alerts';
 import { AlertService } from '../sidecar/alerts';
 import type { VenueHub } from '../sidecar/hub';
-import type { BarsStream } from '../sidecar/stream';
+import type { BarsStream } from '../src/venues/streams';
 import type { Instrument, VenueBar } from '../src/venues/types';
 
 const INTERVAL = 900_000; // '15' timeframe

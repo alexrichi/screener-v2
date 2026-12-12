@@ -1,3 +1,5 @@
+import type { BarsStream, KlineFetcher } from './streams';
+
 export type VenueId = string;
 export type MarketKind = 'spot' | 'perp';
 export type Unsubscribe = () => void;
@@ -96,6 +98,13 @@ export interface VenueAdapter {
     timeframe: string,
     onBar: (bar: VenueBar) => void,
   ): Unsubscribe;
+
+  /**
+   * Node-only: build this venue's kline stream over the hub's latest-bar fetch.
+   * Optional so the browser/worker sidecar client implements the adapter without
+   * importing the Node WebSocket runtime.
+   */
+  createStream?(fetchLatest: KlineFetcher): BarsStream;
 
   /** Stop a venue-wide auxiliary socket (OKX funding) when the screener drops it. */
   stopFunding?(): void;

@@ -1,7 +1,7 @@
 import { WebSocket } from 'ws';
-import { timeframeMs } from '../src/lib/timeframe';
+import { timeframeMs } from '../../lib/timeframe';
 import type { BarsStream } from './stream';
-import type { Instrument, Unsubscribe, VenueBar } from '../src/venues/types';
+import type { Instrument, Unsubscribe, VenueBar } from '../types';
 
 const RECONNECT_MS = 2_000;
 const STALL_MS = 1_500;

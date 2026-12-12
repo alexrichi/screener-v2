@@ -1,6 +1,12 @@
 import { canonicalTimeframe, timeframeMs } from '../lib/timeframe';
 import { makeInstrument } from './instrument';
 import { RateLimiter, VenueRateLimitError } from './rateLimit';
+import {
+  VenueKlineStream,
+  type BarsStream,
+  type KlineFetcher,
+  type WsSpec,
+} from './streams';
 import type {
   Instrument,
   RateLimitPolicy,
@@ -86,6 +92,59 @@ function isRateLimit(status: number, body: string): boolean {
   return status === 429 || body.includes('rate limit');
 }
 
+function hlToken(token: string): { interval: string; coin: string } {
+  const [interval, coin] = token.split('|');
+  return { interval: interval!, coin: coin! };
+}
+
+const HYPERLIQUID_STREAM: WsSpec = {
+  label: 'hyperliquid',
+  url: 'wss://api.hyperliquid.xyz/ws',
+  batchSize: 100,
+  token(instrument: Instrument, timeframe: string): string {
+    return `${hlInterval(timeframe)}|${instrument.nativeId}`;
+  },
+  subscribe: (tokens) =>
+    tokens.map((token) => ({
+      method: 'subscribe',
+      subscription: { type: 'candle', ...hlToken(token) },
+    })),
+  unsubscribe: (tokens) =>
+    tokens.map((token) => ({
+      method: 'unsubscribe',
+      subscription: { type: 'candle', ...hlToken(token) },
+    })),
+  parse(raw) {
+    const message = JSON.parse(raw) as {
+      channel?: string;
+      data?: {
+        t: number;
+        s: string;
+        i: string;
+        o: string;
+        h: string;
+        l: string;
+        c: string;
+        v: string;
+      };
+    };
+    if (message.channel !== 'candle' || !message.data) return [];
+    const row = message.data;
+    return [
+      {
+        token: `${row.i}|${row.s}`,
+        openTime: Number(row.t),
+        open: Number(row.o),
+        high: Number(row.h),
+        low: Number(row.l),
+        close: Number(row.c),
+        volume: Number(row.v),
+      },
+    ];
+  },
+  ping: { everyMs: 30_000, message: { method: 'ping' } },
+};
+
 /**
  * Hyperliquid USDC-margined perpetual adapter. Public info endpoint only; the
  * venue serves roughly the latest 5000 candles per interval, so it is a
@@ -104,6 +163,10 @@ export class HyperliquidVenueAdapter implements VenueAdapter {
 
   private readonly limiter = new RateLimiter(HYPERLIQUID_RATE_LIMIT);
   private instrumentsPromise: Promise<Instrument[]> | null = null;
+
+  createStream(fetchLatest: KlineFetcher): BarsStream {
+    return new VenueKlineStream(HYPERLIQUID_STREAM, fetchLatest);
+  }
 
   private async request<T>(
     type: HlInfoType,

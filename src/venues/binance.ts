@@ -6,17 +6,20 @@ import {
   fetchUniverse,
   type PineBar,
 } from '../lib/binance';
+import { BINANCE_RATE_LIMIT } from './binanceLimits';
 import { makeInstrument } from './instrument';
 import { RateLimiter, VenueRateLimitError } from './rateLimit';
+import { BinanceKlineStream, type BarsStream, type KlineFetcher } from './streams';
 import type {
   Instrument,
-  RateLimitPolicy,
   RequestPriority,
   VenueAdapter,
   VenueBar,
   VenueFetchOptions,
   VenueTicker,
 } from './types';
+
+export { BINANCE_RATE_LIMIT };
 
 /** The request limit `fetchKlines` uses, and therefore its weight tier. */
 function klinesWeight(bars: number): number {
@@ -26,12 +29,6 @@ function klinesWeight(bars: number): number {
   if (limit <= 1000) return 5;
   return 10;
 }
-
-/** USDⓈ-M futures: 2400 weight per minute per IP. Spot is a separate venue. */
-export const BINANCE_RATE_LIMIT: RateLimitPolicy = {
-  maxConcurrent: 4,
-  buckets: [{ id: 'weight', type: 'weight', limit: 2400, windowMs: 60_000 }],
-};
 
 /**
  * Binance USDⓈ-M perpetual public market data. Public endpoints only; the
@@ -50,6 +47,10 @@ export class BinanceVenueAdapter implements VenueAdapter {
 
   private readonly limiter = new RateLimiter(BINANCE_RATE_LIMIT);
   private instrumentsPromise: Promise<Instrument[]> | null = null;
+
+  createStream(fetchLatest: KlineFetcher): BarsStream {
+    return new BinanceKlineStream(fetchLatest);
+  }
 
   private async request<T>(
     cost: number,

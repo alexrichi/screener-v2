@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ScreenerService } from '../sidecar/screener';
 import type { VenueHub } from '../sidecar/hub';
-import type { BarsStream } from '../sidecar/stream';
+import type { BarsStream } from '../src/venues/streams';
 import type { Instrument, VenueBar, VenueTicker } from '../src/venues/types';
 import type { VenueId } from '../src/types';
 import { makeInstrument } from '../src/venues/instrument';
