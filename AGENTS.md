@@ -78,7 +78,9 @@ A change is not done until these checks pass together:
 - `npm run build` — the app and worker bundle build.
 
 When `../pine-editor` or `../pine-engine` changes, also run that package's
-`npm run typecheck` and `npm test`.
+`npm run typecheck` and `npm test`. The same applies to `../screener`
+(`@screener/core`): run its `npm run typecheck` and `npm test` whenever the
+headless core changes.
 
 There is no `npm run lint` script yet. Do not claim one exists. If you add ESLint,
 add the script and include it in this gate.
@@ -188,26 +190,27 @@ src/
   scripts/presets.ts              built-in Pine presets
   data/luxalgoCatalog.json        bundled LuxAlgo Library catalog (generated)
   ui/                             tokens, primitives, overlays, theme provider
-  types.ts                        shared app/data/worker types
+  types.ts                        shared app/data/worker types (re-export shim)
   venues/
-    types.ts                      VenueAdapter, Instrument, trading ports
-    instrument.ts                 display/key normalization (.P, spot slash rule)
-    catalog.ts                    venue ids, labels, sort and selection validation
+    types.ts                      re-export shims of the venue model in @screener/core
+    instrument.ts
+    catalog.ts
+    rateLimit.ts
+    binanceLimits.ts
+    registry.ts
+    binance.ts                    re-export shims of the adapters and streams
+    binanceSpot.ts
+    okx.ts
+    bybit.ts
+    bitget.ts
+    hyperliquid.ts
+    coinbase.ts
+    fake.ts
+    streams/                      re-export shims of the shared kline runtime
     venueIcons.tsx                shared exchange icons and Vela picker CSS hook
-    rateLimit.ts                  venue-agnostic weight/request gate
-    registry.ts                   adapter registry
-    binance.ts                    Binance public-data adapter (siebly binance)
-    binanceLimits.ts              USD-M weight policy, browser-safe
-    streams/                      shared kline stream runtime (raw WS, Binance, polling)
-    okx.ts                        OKX public-data adapter (siebly okx-api)
-    bybit.ts                      Bybit public-data adapter (siebly bybit-api)
-    bitget.ts                     Bitget public-data adapter (siebly bitget-api)
-    hyperliquid.ts                Hyperliquid public info adapter (siebly hyperliquid-api)
-    coinbase.ts                   Coinbase Exchange spot adapter (siebly coinbase-api)
     sidecar.ts                    HTTP client for the venue sidecar
     sidecarStream.ts              browser WebSocket client for live venue bars
     vela.ts                       Vela DataProvider for one venue, backed by the sidecar
-    fake.ts                       deterministic conformance adapter
 sidecar/
   server.ts                       public-data HTTP + WebSocket server; one hub per venue
   core.ts                         createScreenerCore: adapters, hubs, streams, services (headless)
@@ -215,7 +218,7 @@ sidecar/
   alerts.ts                       process-owned AlertService: armed rules on closed
                                   bars, alerts.json cache/log, replay, PineSession
                                   series host for request.*
-  hub.ts                          one adapter per venue; shared caches/fan-out
+  hub.ts                          re-export shim of VenueHub
   luxalgo.ts                      LuxAlgo Library source fetch and cache
   orderflow/
     books.ts                      per-venue snapshot/delta book accumulator
@@ -223,7 +226,7 @@ sidecar/
                                   public book/trade sockets, full-depth books
     service.ts                    peer resolution, chart-venue clip, step grouping,
                                   10 Hz combined ladder and trade fan-out
-  screener.ts                     server-owned watched table: activation, warm-up, metrics, patches
+  screener.ts                     re-export shim of ScreenerService
 electron/
   main.cjs                        desktop shell: sidecar child, one static server,
                                   window map with windows.json restore, per-sender
@@ -235,6 +238,29 @@ scripts/build-library-catalog.mjs regenerates src/data/luxalgoCatalog.json
 test/market.test.ts               pure logic tests
 test/venues.test.ts               instrument, adapter and rate-limit tests
 ```
+
+### The headless core package
+
+`../screener` is `@screener/core` (MIT, local `file:` dependency). It owns the
+browser-safe venue model and the headless market-data engine; this repo keeps
+the UI, Electron and transport.
+
+- Root entry (`@screener/core`): market types, instrument identity, venue
+  catalog, `RateLimiter`, Binance weight policy, ticker/timeframe helpers, app
+  wire types and screener metrics. Browser-safe: no venue SDKs, no `ws`.
+- `@screener/core/node`: venue adapters, the Binance SDK transport, kline
+  streams, `VenueHub` and `ScreenerService`. Node only; never import it from
+  renderer code.
+- `@screener/core/streams` and `@screener/core/metrics`: the two subpaths the
+  app imports besides the root.
+- The app's `src/venues/*.ts`, `src/venues/streams/*`, `src/lib/binance.ts`,
+  `src/lib/symbols.ts`, `src/lib/timeframe.ts`, `src/lib/screenerMetrics.ts`,
+  `src/types.ts` and `sidecar/{hub,screener}.ts` are re-export shims. Edit the
+  package, not the shim. `sidecar/core.ts` still composes the process services
+  that have not moved (`AlertService`, order flow, icons, LuxAlgo).
+- The package has its own `npm run typecheck` and `npm test`; run both after a
+  change there (see _The gate_). Its `test/binance.test.ts` mocks the SDK from
+  the package's own `node_modules`, so keep SDK tests beside the package.
 
 ### State and data flow
 

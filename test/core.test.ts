@@ -1,8 +1,19 @@
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 function source(path: string): string {
   return readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+}
+
+const require = createRequire(import.meta.url);
+const nodeEntry = pathToFileURL(require.resolve('@screener/core/node'));
+const coreDir = new URL('.', nodeEntry);
+
+/** A file of the external @screener/core package, resolved through its entry. */
+function coreSource(path: string): string {
+  return readFileSync(new URL(path, coreDir), 'utf8');
 }
 
 describe('screener core boundary', () => {
@@ -42,9 +53,19 @@ describe('screener core boundary', () => {
       'fake',
     ];
     for (const name of adapters) {
-      const adapter = source(`src/venues/${name}.ts`);
+      const shim = source(`src/venues/${name}.ts`);
+      expect(shim).toContain("from '@screener/core/node'");
+
+      const adapter = coreSource(`venues/${name}.ts`);
       expect(adapter).not.toMatch(/from '[^']*sidecar[^']*'/);
       expect(adapter).toContain('createStream(');
     }
+  });
+
+  it('keeps the browser-safe entry free of venue transports', () => {
+    const entry = coreSource('index.ts');
+    expect(entry).not.toMatch(/venues\//);
+    expect(entry).not.toMatch(/'\.\/streams'/);
+    expect(entry).not.toMatch(/'\.\/binanceTransport'/);
   });
 });

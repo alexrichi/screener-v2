@@ -50,7 +50,8 @@
     "tw-shimmer": "^0.4.14",
     "ws": "^8.22.1",
     "zod": "^4.6.7",
-    "zustand": "^5.0.16"
+    "zustand": "^5.0.16",
+    "@screener/core": "file:../screener"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",
