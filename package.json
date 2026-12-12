@@ -35,6 +35,7 @@
     "bybit-api": "^4.9.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "coinbase-api": "^1.4.0",
     "electron-updater": "^6.8.11",
     "lucide-react": "^1.66.0",
     "okx-api": "^3.2.11",
