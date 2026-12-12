@@ -19,6 +19,12 @@ Commit: 7d84ddb
   (`@screener/core`, linked with `file:core`): browser-safe types and helpers,
   Node-only adapters, streams, hub and screener service. The app keeps the UI,
   Electron shell and transport through re-export shims.
+- The desktop shell runs up to four windows over one shared tab list. A tab's
+  context menu opens it in a new window or moves it to one, the screener row
+  menu opens a symbol in a new window, and the Window menu moves and focuses
+  the active workspace. Each window keeps its own active tab, title and bounds;
+  a move opens the copy and closes the source only after the new window paints.
+  Alerts stay shared, with sound and system notifications on the main window.
 - A typed renderer event bus carries `screener.snapshot`, `screener.patch` and
   the parsed `alerts.*` frames; batched market data stays in its own frames.
 - The sidecar composition root is unchanged for users. No trading, auth or
