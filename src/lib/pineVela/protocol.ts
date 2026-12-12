@@ -1,4 +1,4 @@
-import type { PineBar, PineRunResult } from '@screener/pine-engine';
+import type { PineBar, PineInput, PineRunResult } from '@screener/pine-engine';
 import type {
   PineMarket,
   PineSeriesReply,
@@ -13,6 +13,13 @@ export interface PineToken {
   shortName?: string;
 }
 
+/** The input/meta schema Vela needs before it can mount a script. */
+export interface PinePrepared {
+  inputs: PineInput[];
+  meta: { name: string; shortName?: string; overlay: boolean };
+  reactsToViewport: boolean;
+}
+
 export interface PineRunState {
   bars: PineBar[];
   inputs: Record<string, string | number | boolean>;
@@ -21,6 +28,7 @@ export interface PineRunState {
 }
 
 export type MainToWorker =
+  | { kind: 'prepare'; requestId: number; source: string; instanceId: string }
   | {
       kind: 'run';
       sessionId: number;
@@ -38,6 +46,8 @@ export type MainToWorker =
   | { kind: 'stop'; sessionId: number };
 
 export type WorkerToMain =
+  | { kind: 'prepared'; requestId: number; prepared: PinePrepared }
+  | { kind: 'prepare-error'; requestId: number; message: string }
   | {
       kind: 'needs';
       sessionId: number;

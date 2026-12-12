@@ -92,6 +92,30 @@ class InlineWorker {
   }
 
   private handle(message: MainToWorker): void {
+    if (message.kind === 'prepare') {
+      try {
+        const compiled = this.compiledFor({
+          source: message.source,
+          instanceId: message.instanceId,
+        });
+        this.emit({
+          kind: 'prepared',
+          requestId: message.requestId,
+          prepared: {
+            inputs: compiled.inputs,
+            meta: compiled.meta,
+            reactsToViewport: compiled.reactsToViewport,
+          },
+        });
+      } catch (error) {
+        this.emit({
+          kind: 'prepare-error',
+          requestId: message.requestId,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+      return;
+    }
     if (message.kind === 'stop') {
       this.sessions.delete(message.sessionId);
       return;

@@ -43,6 +43,17 @@ function loadRules(): AlertRule[] {
   return parseAlertRules(readJson(RULES_KEY));
 }
 
+/** Storage-sync reads: an absent or malformed value is ignored, not adopted. */
+function storedRules(): AlertRule[] | null {
+  const raw = readJson(RULES_KEY);
+  return Array.isArray(raw) ? parseAlertRules(raw) : null;
+}
+
+function storedLog(): LogDocument | null {
+  const raw = readJson(LOG_KEY);
+  return raw && typeof raw === 'object' ? loadLog() : null;
+}
+
 function loadLog(): LogDocument {
   const raw = readJson(LOG_KEY);
   if (!raw || typeof raw !== 'object') {
@@ -103,6 +114,33 @@ function persistNow(): void {
     saveTimer = null;
   }
   write();
+}
+
+function adoptRules(next: AlertRule[]): void {
+  if (JSON.stringify(next) === JSON.stringify(rules)) return;
+  rules = next;
+  emitRules();
+  emit();
+}
+
+/**
+ * Re-read rules from storage before a `alerts.config` frame. A debounced local
+ * write is flushed first so this window's newest edit wins over the stored one.
+ */
+export function refreshAlertRules(): void {
+  if (saveTimer !== null) persistNow();
+  const next = storedRules();
+  if (next) adoptRules(next);
+}
+
+/** Re-read the shared log; `seen` follows it so a replay never duplicates a row. */
+export function refreshAlertLog(): void {
+  const next = storedLog();
+  if (!next) return;
+  log = next;
+  seen.clear();
+  for (const event of log.events) seen.add(event.id);
+  emit();
 }
 
 export function alertRules(): readonly AlertRule[] {
@@ -257,6 +295,7 @@ function systemNotify(
 
 function notify(rule: AlertRule, event: AlertEvent): void {
   if (!rule.notify.toast && !rule.notify.sound && !rule.notify.system) return;
+  const primary = isPrimaryWindow();
   if (rule.notify.toast) {
     toast(`${event.symbol} · ${rule.name}`, {
       description: event.message,
@@ -278,8 +317,10 @@ function notify(rule: AlertRule, event: AlertEvent): void {
       },
     });
   }
-  if (rule.notify.sound) playAlertSound(currentSound);
-  if (rule.notify.system) {
+  // Every window hears the shared sidecar event; sound and the system
+  // notification belong to the primary window only.
+  if (rule.notify.sound && primary) playAlertSound(currentSound);
+  if (rule.notify.system && primary) {
     systemNotify(
       `${event.symbol} · ${rule.name}`,
       event.message,
@@ -287,6 +328,12 @@ function notify(rule: AlertRule, event: AlertEvent): void {
       () => openAlertChart(event),
     );
   }
+}
+
+/** The primary window is `main`; a browser tab has no bridge and counts as primary. */
+function isPrimaryWindow(): boolean {
+  const managed = (globalThis as { screenerWindow?: { windowId: string | null } }).screenerWindow;
+  return (managed?.windowId ?? 'main') === 'main';
 }
 
 function addEvents(incoming: AlertEvent[]): void {
@@ -378,4 +425,17 @@ export function clearAlertLog(): void {
   seen.clear();
   persistNow();
   emit();
+}
+
+// Another window wrote the shared store: adopt its value and never write back.
+if (typeof globalThis.addEventListener === 'function') {
+  globalThis.addEventListener('storage', (event) => {
+    const key = (event as StorageEvent).key;
+    if (key === RULES_KEY) {
+      const next = storedRules();
+      if (next) adoptRules(next);
+    } else if (key === LOG_KEY) {
+      refreshAlertLog();
+    }
+  });
 }

@@ -382,9 +382,20 @@ export class PineEngine implements ScriptingEngine {
   }
 
   async prepare(source: string, instanceId: string): Promise<PreparedScript> {
-    // Compile once on the main thread for the input/meta schema. The worker
-    // compiles its own copy on the first run, so preparing a cell that never
-    // executes a script does not spawn a worker.
+    // Compile in the worker: a large library script would otherwise run the
+    // lexer/parser on the main thread while Vela mounts it, stalling the UI.
+    // The worker reuses that program for its runs. Worker-less hosts compile
+    // locally.
+    if (this.workerEnabled) {
+      const prepared = await this.client().prepare(source, instanceId);
+      return this.prepared(
+        source,
+        instanceId,
+        prepared.inputs,
+        prepared.meta,
+        prepared.reactsToViewport,
+      );
+    }
     const compiled = compilePineSession(source, instanceId);
     this.localPrograms.set(instanceId, compiled);
     return this.prepared(

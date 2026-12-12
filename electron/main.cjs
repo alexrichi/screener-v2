@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, Menu, ipcMain, screen, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, globalShortcut, Menu, ipcMain, screen, session, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -6,8 +6,9 @@ const path = require('node:path');
 const {
   captureWindowState,
   fitBounds,
-  readWindowState,
-  saveWindowState,
+  fitWindowsState,
+  readWindowsState,
+  writeWindowsState,
 } = require('./window-state.cjs');
 const { isAllowedExternalUrl } = require('./external-links.cjs');
 
@@ -19,6 +20,23 @@ const TITLEBAR_COLORS = {
   light: { color: '#f8fafc', symbolColor: '#0f172a' },
 };
 
+// Charts keep running while another window covers them. Chromium's occlusion
+// tracking and background throttling can leave a revealed window's renderer
+// paused: the window is focused, but its content ignores pointer input until the
+// app restarts. A trading workspace always wants live charts, so opt out.
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+
+const MAIN_ID = 'main';
+/** Live browser windows by app id. */
+const windows = new Map();
+/** webContents id -> app window id. */
+const windowIds = new Map();
+/** Ids handed out by `screener:reserve-window` and not opened yet. */
+const pendingWindows = new Set();
+const MAX_WINDOWS = 4;
+
 let sidecar = null;
 let ownsSidecar = false;
 let staticServer = null;
@@ -28,6 +46,11 @@ let updateStatus = { state: 'idle', available: false };
 let installUpdate = null;
 let updaterController = null;
 let updaterModule = null;
+let isQuitting = false;
+/** Bundled UI origin: the dev URL or the static server. */
+let appOrigin = null;
+let windowsStateFile = null;
+let windowList = [];
 
 // Stands in for updater.cjs when the bundle has not been built yet (plain
 // `electron .` without the assets step); the packaged app always ships it.
@@ -67,8 +90,8 @@ function setUpdatePrefs(patch) {
 
 function publishUpdateStatus(status) {
   updateStatus = status;
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('screener:update-status', status);
+  for (const win of windows.values()) {
+    if (!win.isDestroyed()) win.webContents.send('screener:update-status', status);
   }
 }
 
@@ -358,17 +381,90 @@ async function runSmoke() {
   app.exit(result.ok ? 0 : 1);
 }
 
+function windowsStatePath() {
+  return path.join(app.getPath('userData'), 'windows.json');
+}
+
+function legacyWindowStatePath() {
+  return path.join(app.getPath('userData'), 'window.json');
+}
+
+/** Saved windows, clamped to the displays connected right now. */
+function readWindowList() {
+  const state = readWindowsState(windowsStatePath(), legacyWindowStatePath());
+  if (!state) return [];
+  return fitWindowsState(state, screen.getAllDisplays());
+}
+
+function saveWindowList() {
+  if (SMOKE || !windowsStateFile) return;
+  writeWindowsState(windowsStateFile, windowList);
+}
+
+function rememberWindow(id, state) {
+  const entry = { id, ...state };
+  const index = windowList.findIndex((item) => item.id === id);
+  if (index === -1) windowList.push(entry);
+  else windowList[index] = entry;
+}
+
+function forgetWindow(id) {
+  windowList = windowList.filter((item) => item.id !== id);
+}
+
+/** The sender's window, but only when this process registered it. */
+function windowForEvent(event) {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win) return null;
+  const id = windowIds.get(event.sender.id);
+  return id && windows.get(id) === win ? win : null;
+}
+
+function windowSummaries() {
+  const list = [];
+  for (const [id, win] of windows) {
+    if (win.isDestroyed()) continue;
+    list.push({ id, title: win.getTitle() });
+  }
+  return list;
+}
+
+function broadcastWindowsChanged(quitting = isQuitting) {
+  const payload = { windows: windowSummaries(), quitting };
+  for (const win of windows.values()) {
+    if (!win.isDestroyed()) win.webContents.send('screener:windows-changed', payload);
+  }
+}
+
+/** A new window opens a step down-right of the one that asked for it. */
+function cascadeBounds(sender) {
+  // A maximized sender reports the work area; cascade from its RESTORED size so
+  // the source window stays visible (and clickable) behind the new one.
+  const base = sender.getNormalBounds();
+  return fitBounds(
+    {
+      x: base.x + 32,
+      y: base.y + 32,
+      width: base.width,
+      height: base.height,
+      maximized: false,
+    },
+    screen.getAllDisplays(),
+  );
+}
+
 function registerWindowIpc() {
   ipcMain.on('screener:titlebar-theme', (event, theme) => {
-    if (event.sender !== mainWindow?.webContents) return;
-    if (typeof mainWindow.setTitleBarOverlay !== 'function') return;
+    const win = windowForEvent(event);
+    if (!win || typeof win.setTitleBarOverlay !== 'function') return;
     const palette = theme === 'light' ? TITLEBAR_COLORS.light : TITLEBAR_COLORS.dark;
-    mainWindow.setTitleBarOverlay({ ...palette, height: TITLEBAR_HEIGHT });
+    win.setTitleBarOverlay({ ...palette, height: TITLEBAR_HEIGHT });
   });
 
   ipcMain.handle('screener:pick-script', async (event) => {
-    if (event.sender !== mainWindow?.webContents || !mainWindow) return null;
-    const result = await dialog.showOpenDialog(mainWindow, {
+    const win = windowForEvent(event);
+    if (!win) return null;
+    const result = await dialog.showOpenDialog(win, {
       title: 'Bring a script',
       properties: ['openFile'],
       filters: [
@@ -391,18 +487,18 @@ function registerWindowIpc() {
   });
 
   ipcMain.on('screener:window', (event, action) => {
-    if (event.sender !== mainWindow?.webContents) return;
-    if (!mainWindow) return;
+    const win = windowForEvent(event);
+    if (!win) return;
     switch (action) {
       case 'minimize':
-        mainWindow.minimize();
+        win.minimize();
         break;
       case 'toggle-maximize':
-        if (mainWindow.isMaximized()) mainWindow.unmaximize();
-        else mainWindow.maximize();
+        if (win.isMaximized()) win.unmaximize();
+        else win.maximize();
         break;
       case 'close':
-        mainWindow.close();
+        win.close();
         break;
       case 'quit':
         app.quit();
@@ -413,27 +509,77 @@ function registerWindowIpc() {
   });
 
   ipcMain.on('screener:open-external', (event, raw) => {
-    if (event.sender !== mainWindow?.webContents) return;
+    if (!windowForEvent(event)) return;
     if (isAllowedExternalUrl(raw)) void shell.openExternal(String(raw));
   });
 
+  ipcMain.on('screener:window-id', (event) => {
+    event.returnValue = windowIds.get(event.sender.id) ?? null;
+  });
+
+  ipcMain.handle('screener:reserve-window', (event) => {
+    if (!windowForEvent(event)) return null;
+    if (windows.size + pendingWindows.size >= MAX_WINDOWS) return null;
+    const id = `w${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    pendingWindows.add(id);
+    return id;
+  });
+
+  ipcMain.on('screener:open-window', (event, id) => {
+    const sender = windowForEvent(event);
+    if (!sender || typeof id !== 'string' || !pendingWindows.has(id)) return;
+    pendingWindows.delete(id);
+    void createWindow(id, cascadeBounds(sender))
+      .then((win) => win.focus())
+      .catch((error) => console.error('[electron] failed to open window', error));
+  });
+
+  ipcMain.on('screener:close-window', (event) => {
+    windowForEvent(event)?.close();
+  });
+
+  ipcMain.handle('screener:list-windows', (event) => {
+    if (!windowForEvent(event)) return [];
+    return windowSummaries();
+  });
+
+  ipcMain.on('screener:focus-window', (event, id) => {
+    if (!windowForEvent(event) || typeof id !== 'string') return;
+    const win = windows.get(id);
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+
+  // A new window reports its first painted workspace. The window that moved the
+  // tab closes the source tab only after that, so the source workspace is never
+  // destroyed while the new chart is still creating its GL context.
+  ipcMain.on('screener:window-ready', (event) => {
+    if (!windowForEvent(event)) return;
+    const id = windowIds.get(event.sender.id);
+    if (!id) return;
+    for (const win of windows.values()) {
+      if (!win.isDestroyed()) win.webContents.send('screener:window-ready', id);
+    }
+  });
+
   ipcMain.handle('screener:get-update-status', (event) => {
-    if (event.sender !== mainWindow?.webContents) return { state: 'idle', available: false };
+    if (!windowForEvent(event)) return { state: 'idle', available: false };
     return updateStatus;
   });
 
   ipcMain.handle('screener:get-update-prefs', (event) => {
-    if (event.sender !== mainWindow?.webContents) return { ...FALLBACK_UPDATE_PREFS };
+    if (!windowForEvent(event)) return { ...FALLBACK_UPDATE_PREFS };
     return getUpdatePrefs();
   });
 
   ipcMain.handle('screener:set-update-prefs', (event, patch) => {
-    if (event.sender !== mainWindow?.webContents) return { ...FALLBACK_UPDATE_PREFS };
+    if (!windowForEvent(event)) return { ...FALLBACK_UPDATE_PREFS };
     return setUpdatePrefs(patch);
   });
 
   ipcMain.handle('screener:check-updates', async (event) => {
-    if (event.sender !== mainWindow?.webContents) {
+    if (!windowForEvent(event)) {
       return { state: 'idle', available: false };
     }
     if (!updaterController) return updateStatus;
@@ -441,22 +587,20 @@ function registerWindowIpc() {
   });
 
   ipcMain.on('screener:install-update', (event) => {
-    if (event.sender !== mainWindow?.webContents) return;
-    if (installUpdate) void installUpdate();
+    const win = windowForEvent(event);
+    if (!win || !installUpdate) return;
+    void installUpdate(win);
   });
 }
 
-async function createWindow() {
+async function createWindow(id, saved) {
+  const state = saved ?? fitBounds(null, screen.getAllDisplays());
+  const { maximized: restoreMaximized, id: _windowId, ...restoreBounds } = state;
   const useTitleBarOverlay = process.platform === 'win32';
   const windowIcon = app.isPackaged
     ? path.join(process.resourcesPath, 'icon.png')
     : path.join(__dirname, '..', 'build', 'icon.png');
-  const windowStateFile = path.join(app.getPath('userData'), 'window.json');
-  const { maximized: restoreMaximized, ...restoreBounds } = fitBounds(
-    readWindowState(windowStateFile),
-    screen.getAllDisplays(),
-  );
-  mainWindow = new BrowserWindow({
+  const win = new BrowserWindow({
     ...restoreBounds,
     minWidth: 960,
     minHeight: 600,
@@ -481,14 +625,33 @@ async function createWindow() {
     },
   });
 
-  mainWindow.once('ready-to-show', () => mainWindow.show());
-  if (restoreMaximized) mainWindow.maximize();
+  windows.set(id, win);
+  const contentsId = win.webContents.id;
+  windowIds.set(contentsId, id);
+  if (id === MAIN_ID) mainWindow = win;
+  if (!SMOKE) {
+    // Remember a window as soon as it exists, so a crash before its first
+    // resize still restores it and its tabs next launch.
+    const captured = captureWindowState(win);
+    if (captured) {
+      rememberWindow(id, captured);
+      saveWindowList();
+    }
+  }
+
+  win.once('ready-to-show', () => {
+    if (restoreMaximized) win.maximize();
+    win.show();
+  });
+
   if (!SMOKE) {
     let stateTimer = null;
     const persistWindow = () => {
-      if (!mainWindow || mainWindow.isDestroyed()) return;
-      const state = captureWindowState(mainWindow);
-      if (state) saveWindowState(windowStateFile, state);
+      if (win.isDestroyed()) return;
+      const captured = captureWindowState(win);
+      if (!captured) return;
+      rememberWindow(id, captured);
+      saveWindowList();
     };
     const scheduleWindowSave = () => {
       if (stateTimer !== null) clearTimeout(stateTimer);
@@ -498,47 +661,122 @@ async function createWindow() {
       }, 400);
     };
     for (const event of ['resize', 'move', 'maximize', 'unmaximize']) {
-      mainWindow.on(event, scheduleWindowSave);
+      win.on(event, scheduleWindowSave);
     }
-    mainWindow.on('close', () => {
+    win.on('close', () => {
       if (stateTimer !== null) clearTimeout(stateTimer);
       stateTimer = null;
       persistWindow();
     });
   }
-  mainWindow.on('closed', () => {
-    mainWindow = null;
+
+  win.on('closed', () => {
+    windows.delete(id);
+    if (windowIds.get(contentsId) === id) windowIds.delete(contentsId);
+    if (id === MAIN_ID) mainWindow = null;
+    if (isQuitting) return;
+    if (id === MAIN_ID) {
+      app.quit();
+      return;
+    }
+    forgetWindow(id);
+    saveWindowList();
+    broadcastWindowsChanged(false);
+    // The extra held the focus; hand it back to main so the remaining window
+    // accepts pointer input without requiring a click (or a restart). Windows can
+    // deny a background process's focus request, so raise main above the app that
+    // currently has focus (a chat window, for example) with an always-on-top
+    // pulse, then focus its webContents.
+    const main = windows.get(MAIN_ID);
+    if (main && !main.isDestroyed()) {
+      if (main.isMinimized()) main.restore();
+      main.show();
+      main.setAlwaysOnTop(true);
+      main.setAlwaysOnTop(false);
+      main.moveTop();
+      main.focus();
+      main.webContents.focus();
+    }
   });
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    const allowed = process.env.ELECTRON_START_URL || 'http://127.0.0.1:';
+
+  // A renderer that stops answering input must not leave the app stuck: reload
+  // the main window (its tabs and workspaces restore from storage) and close a
+  // hung extra. The grace period lets a genuinely busy long task finish first.
+  let unresponsiveTimer = null;
+  const clearUnresponsive = () => {
+    if (unresponsiveTimer !== null) {
+      clearTimeout(unresponsiveTimer);
+      unresponsiveTimer = null;
+    }
+  };
+  win.webContents.on('unresponsive', () => {
+    if (isQuitting) return;
+    console.warn(`[electron] window ${id} is unresponsive`);
+    clearUnresponsive();
+    unresponsiveTimer = setTimeout(() => {
+      unresponsiveTimer = null;
+      if (isQuitting || win.isDestroyed()) return;
+      if (id === MAIN_ID) win.webContents.forcefullyCrashRenderer();
+      else win.close();
+    }, 5000);
+  });
+  win.webContents.on('responsive', clearUnresponsive);
+  win.webContents.on('render-process-gone', (_event, details) => {
+    if (isQuitting || win.isDestroyed() || details.reason === 'clean-exit') return;
+    console.warn(`[electron] window ${id} renderer gone: ${details.reason}`);
+    win.webContents.reload();
+  });
+
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event, url) => {
+    const allowed = appOrigin || 'http://127.0.0.1:';
     if (!url.startsWith(allowed)) event.preventDefault();
   });
-  mainWindow.webContents.on('console-message', (_event, _level, message) => {
+  win.webContents.on('console-message', (_event, _level, message) => {
     console.log('[renderer]', message);
   });
+  // The renderer titles itself with its symbol and layout; menus read the shell's
+  // snapshot, so a title change is a window-list change.
+  win.webContents.on('page-title-updated', () => broadcastWindowsChanged());
 
-  if (!app.isPackaged && process.env.ELECTRON_START_URL) {
-    await mainWindow.loadURL(process.env.ELECTRON_START_URL);
-  } else {
-    const port = await startStaticServer();
-    await mainWindow.loadURL(`http://127.0.0.1:${port}/`);
+  try {
+    await win.loadURL(appOrigin);
+  } catch (error) {
+    // Do not leave a blank window holding a slot and a saved entry when the
+    // page never loads; `closed` forgets the entry for an extra window.
+    try {
+      win.destroy();
+    } catch {
+      /* already gone */
+    }
+    throw error;
   }
-
-  return mainWindow;
+  broadcastWindowsChanged();
+  return win;
 }
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
+    const focused = [...windows.values()].find((win) => !win.isDestroyed() && win.isFocused());
+    const target = windows.get(MAIN_ID) ?? focused ?? [...windows.values()].pop();
+    if (!target || target.isDestroyed()) return;
+    if (target.isMinimized()) target.restore();
+    target.focus();
   });
 
   app.whenReady().then(async () => {
     registerWindowIpc();
+    // A renderer that stops painting still leaves the shell responsive. This
+    // global chord reloads the focused window from the main process, so it works
+    // even when the renderer itself cannot process input.
+    if (!SMOKE) {
+      globalShortcut.register('CommandOrControl+Alt+R', () => {
+        const win = BrowserWindow.getFocusedWindow() ?? mainWindow;
+        if (win && !win.isDestroyed()) win.webContents.reload();
+      });
+    }
     Menu.setApplicationMenu(null);
     // The only origin is the bundled UI; dictation needs the microphone.
     session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => {
@@ -563,7 +801,33 @@ if (!gotLock) {
       }
       return;
     }
-    await createWindow();
+
+    windowsStateFile = windowsStatePath();
+    windowList = SMOKE ? [] : readWindowList();
+    const displays = screen.getAllDisplays();
+    if (!app.isPackaged && process.env.ELECTRON_START_URL) {
+      appOrigin = process.env.ELECTRON_START_URL;
+    } else {
+      appOrigin = `http://127.0.0.1:${await startStaticServer()}/`;
+    }
+
+    // Extras first so the main renderer sees every live id at boot.
+    if (!SMOKE) {
+      for (const entry of windowList.filter((item) => item.id !== MAIN_ID)) {
+        try {
+          await createWindow(entry.id, entry);
+        } catch (error) {
+          console.error('[electron] failed to restore window', entry.id, error);
+          forgetWindow(entry.id);
+          saveWindowList();
+        }
+      }
+    }
+    const mainEntry =
+      (!SMOKE && windowList.find((item) => item.id === MAIN_ID)) ||
+      fitBounds(null, displays);
+    await createWindow(MAIN_ID, mainEntry);
+
     const updateFeed = path.join(process.resourcesPath, 'app-update.yml');
     if (app.isPackaged && fs.existsSync(updateFeed)) {
       try {
@@ -577,7 +841,7 @@ if (!gotLock) {
         console.error('[updater] failed to load:', error);
       }
       if (updaterController) {
-        installUpdate = () => updaterController.install(mainWindow);
+        installUpdate = (win) => updaterController.install(win || mainWindow);
       }
     }
     // Smoke reads the updater state after it is initialized, so the result
@@ -585,15 +849,21 @@ if (!gotLock) {
     if (SMOKE) await runSmoke();
   });
 
-  app.on('before-quit', stopSidecar);
+  app.on('before-quit', () => {
+    isQuitting = true;
+    stopSidecar();
+  });
   app.on('will-quit', () => {
+    globalShortcut.unregisterAll();
     updaterController?.dispose();
   });
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
   });
   app.on('activate', () => {
-    if (!mainWindow) void createWindow();
+    if (windows.size === 0) {
+      void createWindow(MAIN_ID, fitBounds(null, screen.getAllDisplays()));
+    }
   });
   app.on('quit', () => {
     if (staticServer) staticServer.close();

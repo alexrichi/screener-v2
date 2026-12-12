@@ -215,6 +215,8 @@ export interface WorkspaceTab {
   layoutId?: string;
   /** Favorites list this tab's screener shows; the global pick is the fallback. */
   favoriteListId?: string;
+  /** Window id that renders this tab; absent means the main window. */
+  owner?: string;
 }
 
 /** JSON-safe input overrides for a script's settings dialog. */

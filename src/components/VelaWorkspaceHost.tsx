@@ -6,9 +6,9 @@ import {
   useRef,
   useState,
 } from 'react';
-import { sanitizeState, VelaWorkspace } from '@luxalgo/vela/workspace';
+import { encodeState, sanitizeState, VelaWorkspace } from '@luxalgo/vela/workspace';
 import type { ChartCell, WorkspaceStorage } from '@luxalgo/vela/workspace';
-import type { Vela } from '@luxalgo/vela';
+import { sharedBarStore, type Vela } from '@luxalgo/vela';
 import type {
   DrawingPoint,
   DrawingStyle,
@@ -66,6 +66,7 @@ import { savedScriptUpdates } from '../lib/savedScripts';
 import '../lib/velaScale';
 import { velaDarkTheme, velaLightTheme } from '../lib/velaTheme';
 import { stripChartDefaultsInState, stripWorkspaceDocument } from '../lib/velaChartConfig';
+import { workspaceStorageKey } from '../lib/windows';
 import { VENUE_CATALOG, VENUE_IDS, velaNameOf, venueForVelaName } from '../venues/catalog';
 import { SidecarVelaProvider } from '../venues/vela';
 
@@ -90,6 +91,14 @@ export interface VelaWorkspaceHandle {
   applyScript: (script: string, name: string, allCells: boolean) => Promise<ScriptApplyReport>;
   /** Snapshot the live workspace for a named layout. */
   captureLayout: () => LayoutCapture | null;
+  /**
+   * Write the workspace document and the pending tab fields now, before the tab
+   * moves. Returns the tab fields it just reported, so the caller can merge them
+   * into the tab before the owner change instead of losing the debounced patch.
+   */
+  flush: () => { symbol: string; timeframe: string; layout: string } | null;
+  /** Drop the cached history and reload every cell's data in place. Returns the cell count. */
+  reloadData: () => number;
   /** Replace the workspace from a saved layout and reapply its script. */
   applyLayout: (layout: { state: unknown; pine?: LayoutPine }) => Promise<LayoutApplyReport>;
   /** Re-register the topbar action labels after the layout name changes. */
@@ -750,6 +759,13 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
   ) {
     const hostRef = useRef<HTMLDivElement | null>(null);
     const wsRef = useRef<VelaWorkspace | null>(null);
+    /** The same adapter the workspace autosaves through, for an explicit flush. */
+    const storageRef = useRef<WorkspaceStorage | null>(null);
+    const persistKeyRef = useRef<string | null>(null);
+    /** Clears the 120 ms tab-field debounce and reports the fields immediately. */
+    const flushTabFieldsRef = useRef<
+      (() => { symbol: string; timeframe: string; layout: string } | null) | null
+    >(null);
     const lastAppliedRef = useRef<string | null>(null);
     const pineSwapRef = useRef(false);
     const onMarketChangeRef = useRef(onMarketChange);
@@ -896,7 +912,10 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
           timeframe: tab.timeframe,
         };
       });
-      const persistKey = `screener-v2:ws:${tab.id}`;
+      const persistKey = workspaceStorageKey(tab.id);
+      // One adapter applies the strip transforms; the explicit flush writes
+      // through this same instance.
+      const storage = seededStorage(persistKey, layoutSeed);
       const ws = (() => {
         setMountingVelaTab(tab.id);
         try {
@@ -929,7 +948,7 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
             },
             timezone: 'UTC',
             persist: persistKey,
-            storage: seededStorage(persistKey, layoutSeed),
+            storage,
             drawingToolbar: true,
             sidebar: {
               top: [
@@ -950,6 +969,26 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
         }
       })();
       wsRef.current = ws;
+      storageRef.current = storage;
+      persistKeyRef.current = persistKey;
+      // A tab moved into this window closes in its source once this window has
+      // painted bars, so the copy is on screen before the source goes away. The
+      // active cell is the one the workspace document selects; the frame wait
+      // makes it a painted frame, not just applied data. The move's own timeout
+      // covers a window that never loads.
+      let offReady: (() => void) | null = null;
+      let readyFrame: number | null = null;
+      const reportReady = () => {
+        if (!offReady) return;
+        const off = offReady;
+        offReady = null;
+        off();
+        readyFrame = window.requestAnimationFrame(() => {
+          readyFrame = null;
+          window.screenerWindow?.windowReady();
+        });
+      };
+      offReady = ws.active.chart.on('history:complete', reportReady);
       const detachAlertLines = attachAlertLines(ws);
       const detachHistory = attachHistoryScroll(
         ws,
@@ -985,16 +1024,20 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
       }
 
       let timer: number | null = null;
-      const sync = () => {
-        if (wsRef.current !== ws) return;
+      const sync = (): { symbol: string; timeframe: string; layout: string } | null => {
+        if (wsRef.current !== ws) return null;
         try {
           const cell = ws.active;
-          const symbol = spotSymbol(cell.symbol);
-          const timeframe = cell.requestedTimeframe;
-          const layout = ws.layout.id;
-          onMarketChangeRef.current(tab.id, { symbol, timeframe, layout });
+          const patch = {
+            symbol: spotSymbol(cell.symbol),
+            timeframe: cell.requestedTimeframe,
+            layout: ws.layout.id,
+          };
+          onMarketChangeRef.current(tab.id, patch);
+          return patch;
         } catch {
           /* the workspace can be between teardown and destroy */
+          return null;
         }
       };
       const scheduleSync = () => {
@@ -1003,6 +1046,13 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
           timer = null;
           sync();
         }, 120);
+      };
+      flushTabFieldsRef.current = () => {
+        if (timer !== null) {
+          window.clearTimeout(timer);
+          timer = null;
+        }
+        return sync();
       };
 
       const syncMaximize = () => {
@@ -1030,18 +1080,30 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
 
       return () => {
         if (timer !== null) window.clearTimeout(timer);
+        offReady?.();
+        offReady = null;
+        if (readyFrame !== null) window.cancelAnimationFrame(readyFrame);
+        readyFrame = null;
         offState();
         offActive();
         offLayout();
         offMaximized();
         if (activeRef.current) clearMaximizeBridge();
         detachHistory();
+        // The workspace is going away: terminate its Pine workers now instead of
+        // leaving a heavy run alive until the idle timeout.
+        for (const engine of pineEnginesRef.current) engine.dispose();
         // Destroy first so the final autosave still sees the alert-line links and
         // strips those drawings; only then drop the links.
         ws.destroy();
         detachAlertLines();
         pineEnginesRef.current.clear();
-        if (wsRef.current === ws) wsRef.current = null;
+        if (wsRef.current === ws) {
+          wsRef.current = null;
+          storageRef.current = null;
+          persistKeyRef.current = null;
+          flushTabFieldsRef.current = null;
+        }
       };
       // One host per visited tab; this effect owns that workspace until the tab
       // closes. Theme and prop sync are separate.
@@ -1148,6 +1210,30 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
             console.warn('[screener] could not capture the layout', cause);
             return null;
           }
+        },
+        flush() {
+          // A moved tab mounts its new host and reads this document right away,
+          // so both writes happen here instead of on their debounce. The patch
+          // goes back to the caller: the move writes the tab list directly, so
+          // a queued onMarketChange update would otherwise be lost.
+          const patch = flushTabFieldsRef.current?.() ?? null;
+          const ws = wsRef.current;
+          const storage = storageRef.current;
+          const key = persistKeyRef.current;
+          if (ws && storage && key) {
+            void storage.set(key, encodeState(ws.getState()));
+          }
+          return patch;
+        },
+        reloadData() {
+          const ws = wsRef.current;
+          if (!ws) return 0;
+          const cells = ws.cells();
+          // The shared store answers a forced reload from cache; clearing it makes
+          // every cell re-fetch its full depth through the sidecar.
+          sharedBarStore.clear();
+          for (const cell of cells) void cell.chart.setMarket({ force: true });
+          return cells.length;
         },
         async applyLayout(layout: { state: unknown; pine?: LayoutPine }) {
           const ws = wsRef.current;

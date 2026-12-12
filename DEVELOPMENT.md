@@ -66,6 +66,19 @@ This is the packaged app with ASAR and the bundled sidecar. The updater is
 active, but it only reacts to a published release newer than the local version.
 Use it to check the native title bar, IPC and packaging, not for daily edits.
 
+### Multiple windows (desktop only, manual check)
+
+Window bounds live in `%APPDATA%\screener-v2\windows.json` (the old
+`window.json` migrates on first read). To test: pack the app, open a second
+window from the tab context menu or the hamburger Window menu, drag it to the
+second monitor, move a workspace tab over, and confirm both windows stay live
+with their own tabs. Restart the app and confirm both windows restore; close
+the extra window and confirm its tabs are gone; close the last main tab and
+confirm the app quits but the tab is still saved on the next launch. A screener
+row's `Open in new window` needs the desktop bridge and toasts in the browser.
+`Screener.exe --smoke` stays single-window: it skips the restore and opens
+main only. CI has no second display, so the two-monitor pass is manual.
+
 ### Installer build
 
 ```powershell

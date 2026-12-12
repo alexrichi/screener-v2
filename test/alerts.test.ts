@@ -9,14 +9,23 @@ vi.mock('sonner', () => ({
   toast: Object.assign(() => {}, { info: () => {}, warning: () => {} }),
 }));
 
+// The store plays the alert tone; a spy keeps Node quiet and counts plays.
+vi.mock('../src/lib/alertSound', () => ({ playAlertSound: vi.fn() }));
+
 import { parseAlertEvents } from '../src/lib/alertRules';
+import { playAlertSound } from '../src/lib/alertSound';
 import {
   addAlertRule,
   alertEvents,
+  alertRules,
   clearAlertLog,
   defaultNotifyPrefs,
+  markAlertsRead,
   pushReplayEvents,
   pushRuleEvents,
+  refreshAlertLog,
+  refreshAlertRules,
+  subscribeAlertRules,
 } from '../src/lib/alerts';
 import { AlertService } from '../sidecar/alerts';
 import type { VenueHub } from '../sidecar/hub';
@@ -266,6 +275,8 @@ beforeEach(() => {
 afterEach(() => {
   for (const service of services.splice(0)) service.dispose();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
   rmSync(tmpFile, { force: true });
   delete process.env.ALERTS_FILE;
 });
@@ -638,5 +649,98 @@ alert("missing " + str.tostring(missing))`,
       rules: Array<{ enabled: boolean }>;
     };
     expect(stored.rules[0]!.enabled).toBe(true);
+  });
+});
+
+const RULES_KEY = 'screener.alerts.rules.v1';
+const LOG_KEY = 'screener.alerts.log.v1';
+
+function installStorage(): Storage {
+  const map = new Map<string, string>();
+  const storage: Storage = {
+    get length() {
+      return map.size;
+    },
+    clear: () => map.clear(),
+    getItem: (key) => map.get(key) ?? null,
+    key: (index) => [...map.keys()][index] ?? null,
+    removeItem: (key) => void map.delete(key),
+    setItem: (key, value) => void map.set(key, value),
+  };
+  vi.stubGlobal('localStorage', storage);
+  return storage;
+}
+
+/** Drop a debounced write left by an earlier test so a refresh reads the seed. */
+function flushPendingWrite(): void {
+  markAlertsRead();
+}
+
+describe('alert store storage sync', () => {
+  it('refreshAlertRules adopts a changed rules key and emits once', () => {
+    const storage = installStorage();
+    flushPendingWrite();
+    storage.setItem(RULES_KEY, JSON.stringify([makeRule({ id: 'sync-1' })]));
+
+    const listener = vi.fn();
+    const off = subscribeAlertRules(listener);
+    refreshAlertRules();
+    expect(alertRules().map((rule) => rule.id)).toEqual(['sync-1']);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    refreshAlertRules();
+    expect(listener).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it('reloads the shared log without duplicating an event it already holds', () => {
+    const storage = installStorage();
+    flushPendingWrite();
+    storage.setItem(RULES_KEY, JSON.stringify([makeRule({ id: 'dedupe-rule' })]));
+    const event = makeEvent({ id: 'shared-1', ruleId: 'dedupe-rule', receivedAt: BASE + 1_000 });
+    storage.setItem(
+      LOG_KEY,
+      JSON.stringify({ version: 1, events: [event], lastReadAt: 0, clearedAt: 0 }),
+    );
+
+    refreshAlertRules();
+    refreshAlertLog();
+    expect(alertEvents().map((item) => item.id)).toEqual(['shared-1']);
+
+    // A replay of the shared event must not append a second row.
+    expect(pushReplayEvents([event])).toBe(0);
+    expect(alertEvents().map((item) => item.id)).toEqual(['shared-1']);
+  });
+
+  it('plays the alert sound only in the primary window', () => {
+    const storage = installStorage();
+    flushPendingWrite();
+    storage.setItem(
+      RULES_KEY,
+      JSON.stringify([
+        makeRule({
+          id: 'sound-rule',
+          notify: { toast: false, sound: true, system: false, telegram: false },
+        }),
+      ]),
+    );
+    storage.setItem(
+      LOG_KEY,
+      JSON.stringify({ version: 1, events: [], lastReadAt: 0, clearedAt: 0 }),
+    );
+    refreshAlertRules();
+    refreshAlertLog();
+
+    vi.stubGlobal('screenerWindow', { windowId: 'secondary' });
+    pushRuleEvents([
+      makeEvent({ id: 'sound-1', ruleId: 'sound-rule', receivedAt: BASE + 5_000 }),
+    ]);
+    expect(vi.mocked(playAlertSound)).not.toHaveBeenCalled();
+
+    vi.stubGlobal('screenerWindow', { windowId: 'main' });
+    pushRuleEvents([
+      makeEvent({ id: 'sound-2', ruleId: 'sound-rule', receivedAt: BASE + 6_000 }),
+    ]);
+    expect(vi.mocked(playAlertSound)).toHaveBeenCalledTimes(1);
   });
 });

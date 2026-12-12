@@ -1,6 +1,7 @@
 import type { PineBar, PineProgram, PineRunResult } from '@screener/pine-engine';
 import type {
   MainToWorker,
+  PinePrepared,
   PineRunState,
   PineToken,
   WorkerReply,
@@ -49,9 +50,32 @@ export class PineWorkerClient {
   >();
   private readonly sessionRuns = new Map<number, Set<number>>();
   private readonly stoppedSessions = new Set<number>();
+  private readonly prepares = new Map<
+    number,
+    { resolve: (value: PinePrepared) => void; reject: (error: Error) => void }
+  >();
+  private prepareSeq = 0;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly factory: WorkerFactory) {}
+
+  /**
+   * Compile a script in the worker for its input/meta schema. The compile of a
+   * large library script is the expensive part; keeping it off the main thread
+   * is what stops a workspace mount from stalling the UI.
+   */
+  prepare(source: string, instanceId: string): Promise<PinePrepared> {
+    const requestId = ++this.prepareSeq;
+    return new Promise<PinePrepared>((resolve, reject) => {
+      this.prepares.set(requestId, { resolve, reject });
+      try {
+        this.post({ kind: 'prepare', requestId, source, instanceId });
+      } catch (error) {
+        this.prepares.delete(requestId);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+  }
 
   run(message: {
     sessionId: number;
@@ -121,7 +145,7 @@ export class PineWorkerClient {
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null;
       const pending = [...this.sessionRuns.values()].some((runs) => runs.size > 0);
-      if (!pending && this.replies.size === 0) {
+      if (!pending && this.replies.size === 0 && this.prepares.size === 0) {
         this.terminate();
       }
     }, WORKER_IDLE_MS);
@@ -150,6 +174,15 @@ export class PineWorkerClient {
   }
 
   private onMessage(message: WorkerToMain): void {
+    if (message.kind === 'prepared' || message.kind === 'prepare-error') {
+      const pending = this.prepares.get(message.requestId);
+      if (!pending) return;
+      this.prepares.delete(message.requestId);
+      if (message.kind === 'prepared') pending.resolve(message.prepared);
+      else pending.reject(new Error(message.message));
+      this.scheduleIdle();
+      return;
+    }
     const key = replyKey(message.sessionId, message.runId);
     const pending = this.replies.get(key);
     if (!pending) return;
@@ -172,6 +205,8 @@ export class PineWorkerClient {
   private failAll(error: Error): void {
     for (const pending of this.replies.values()) pending.reject(error);
     this.replies.clear();
+    for (const pending of this.prepares.values()) pending.reject(error);
+    this.prepares.clear();
     this.sessionRuns.clear();
     this.worker?.terminate();
     this.worker = null;

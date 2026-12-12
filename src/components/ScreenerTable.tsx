@@ -8,6 +8,7 @@ import {
 import { createPortal } from 'react-dom';
 import { Popover } from '@base-ui/react';
 import {
+  AppWindow,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
@@ -202,7 +203,9 @@ interface Props {
   error: string | null;
   onSelect: (symbol: string) => void;
   onOpenTab: (symbol: string) => void;
-  onCloseTab: (symbol: string) => void;
+  /** Desktop only: open the symbol in a fresh workspace in a new window. */
+  onOpenWindow?: (symbol: string) => void;
+  canOpenWindow?: boolean;
 }
 
 export function ScreenerTable({
@@ -234,7 +237,8 @@ export function ScreenerTable({
   error,
   onSelect,
   onOpenTab,
-  onCloseTab,
+  onOpenWindow,
+  canOpenWindow = false,
 }: Props) {
   const { sort, columns, query } = view;
   const favoritesOnly = view.favoritesOnly === true || view.filter === 'favorites';
@@ -1236,7 +1240,7 @@ export function ScreenerTable({
               className="fixed z-[70] w-48 rounded-lg border border-border bg-popover p-1 text-[12px] shadow-2xl"
               style={{
                 left: Math.min(menu.x, window.innerWidth - 200),
-                top: Math.min(menu.y, window.innerHeight - 140),
+                top: Math.min(menu.y, window.innerHeight - 200),
               }}
               onPointerDown={(event) => event.stopPropagation()}
             >
@@ -1251,17 +1255,17 @@ export function ScreenerTable({
                 <ExternalLink className="size-3.5 text-muted-foreground" />
                 Open in new workspace
               </button>
-              {isOpen(menu.symbol) ? (
+              {canOpenWindow && onOpenWindow ? (
                 <button
                   type="button"
                   className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent"
                   onClick={() => {
-                    onCloseTab(menu.symbol);
+                    onOpenWindow(menu.symbol);
                     setMenu(null);
                   }}
                 >
-                  <X className="size-3.5 text-muted-foreground" />
-                  Close workspace with this symbol
+                  <AppWindow className="size-3.5 text-muted-foreground" />
+                  Open in new window
                 </button>
               ) : null}
               <button

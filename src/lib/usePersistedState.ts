@@ -11,22 +11,54 @@ function read<T>(key: string, fallback: T, validate: (value: unknown) => value i
   }
 }
 
+export interface PersistedOptions {
+  /** Adopt writes from other windows through `storage` events. Default true. */
+  sync?: boolean;
+}
+
 export function usePersistedState<T>(
   key: string,
   fallback: T,
   validate: (value: unknown) => value is T,
+  options: PersistedOptions = {},
 ): [T, Dispatch<SetStateAction<T>>] {
   const [value, setValue] = useState<T>(() => read(key, fallback, validate));
   const keyRef = useRef(key);
   keyRef.current = key;
+  const validateRef = useRef(validate);
+  validateRef.current = validate;
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const sync = options.sync !== false;
 
   useEffect(() => {
     try {
-      localStorage.setItem(keyRef.current, JSON.stringify(value));
+      const raw = JSON.stringify(value);
+      if (localStorage.getItem(keyRef.current) !== raw) {
+        localStorage.setItem(keyRef.current, raw);
+      }
     } catch {
       /* storage can be unavailable or full — the app still works in memory */
     }
   }, [value]);
+
+  useEffect(() => {
+    if (!sync) return;
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== keyRef.current || event.newValue === null) return;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(event.newValue);
+      } catch {
+        return;
+      }
+      if (!validateRef.current(parsed)) return;
+      if (JSON.stringify(parsed) === JSON.stringify(valueRef.current)) return;
+      setValue(parsed);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [sync]);
 
   const set = useCallback<Dispatch<SetStateAction<T>>>((next) => {
     setValue(next);

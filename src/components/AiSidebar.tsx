@@ -178,6 +178,7 @@ export function AiSidebar({
     UI_CHATS_KEY,
     initialUiChatsState,
     isUiChats,
+    { sync: false },
   );
   const [aiModelChoice, setAiModelChoice] = usePersistedState<string>(
     'screener.ai.model',

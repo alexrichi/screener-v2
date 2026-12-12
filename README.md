@@ -178,6 +178,12 @@ the same `build` string.
   own symbol and timeframe, and the active cell survives a reload. Panning is
   session-only: a reload frames the latest bars at the same zoom level, keeping
   the chart's configured right margin.
+- Multiple desktop windows for a second monitor: open a copy of a workspace tab
+  in a new window, move it (the new window opens a copy and reports when its
+  chart has painted; only then the source tab closes) or duplicate it into the
+  main window, or open a screener row in a new window. Windows restore on
+  relaunch; closing the main window quits the app, closing an extra window
+  closes its tabs.
   Dragging a chart into the past or zooming out loads older history in 500-bar
   steps, with a loading badge in the cell. The leftmost button of the chart
   toolbar's right group maximizes the selected chart over the widget and restores

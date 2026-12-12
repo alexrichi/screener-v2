@@ -16,9 +16,30 @@ declare global {
     installOnQuit: boolean;
   }
 
+  interface ScreenerWindowInfo {
+    id: string;
+    title: string;
+  }
+
   interface Window {
     /** Narrow bridge exposed by electron/preload.cjs; absent in the browser. */
     screenerWindow?: {
+      /** This window's app id; `main` for the primary window, null in the browser. */
+      windowId: string | null;
+      /** Allocate an id for a new window; null at the window cap. */
+      reserveWindow: () => Promise<string | null>;
+      /** Create the reserved window; the renderer writes the tab owner first. */
+      openWindow: (id: string) => void;
+      closeWindow: () => void;
+      listWindows: () => Promise<ScreenerWindowInfo[]>;
+      focusWindow: (id: string) => void;
+      /** Tell the shell this window's first workspace has painted. */
+      windowReady: () => void;
+      /** Fires when any window reports its first painted workspace. */
+      onWindowReady: (callback: (windowId: string) => void) => () => void;
+      onWindowsChanged: (
+        callback: (payload: { windows: ScreenerWindowInfo[]; quitting: boolean }) => void,
+      ) => void;
       setTitleBarTheme: (theme: 'dark' | 'light') => void;
       minimize: () => void;
       toggleMaximize: () => void;

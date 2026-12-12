@@ -17,6 +17,7 @@ import {
   alertRules,
   pushReplayEvents,
   pushRuleEvents,
+  refreshAlertRules,
   subscribeAlertRules,
 } from '../lib/alerts';
 import { runnerRules } from '../lib/alertRules';
@@ -94,6 +95,8 @@ export function useScreener({ config }: Options) {
         setError(null);
         viewportRef.current = '';
         socket?.send(JSON.stringify({ op: 'screener.config', ...configRef.current }));
+        // Another window may have deleted or edited rules; never replay stale ones.
+        refreshAlertRules();
         socket?.send(JSON.stringify({ op: 'alerts.config', rules: runnerRules(alertRules()) }));
       };
       socket.onmessage = (event) => {
@@ -179,6 +182,7 @@ export function useScreener({ config }: Options) {
     return subscribeAlertRules(() => {
       const socket = socketRef.current;
       if (socket?.readyState !== WebSocket.OPEN) return;
+      refreshAlertRules();
       socket.send(JSON.stringify({ op: 'alerts.config', rules: runnerRules(alertRules()) }));
     });
   }, []);

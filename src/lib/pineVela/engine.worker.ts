@@ -71,6 +71,24 @@ function runSession(sessionId: number, runId: number): void {
 workerSelf.onmessage = (event) => {
   const message = event.data;
   try {
+    if (message.kind === 'prepare') {
+      const compiled = compiledFor({
+        source: message.source,
+        instanceId: message.instanceId,
+        overlay: false,
+      });
+      post({
+        kind: 'prepared',
+        requestId: message.requestId,
+        prepared: {
+          inputs: compiled.inputs,
+          meta: compiled.meta,
+          reactsToViewport: compiled.reactsToViewport,
+        },
+      });
+      return;
+    }
+
     if (message.kind === 'stop') {
       sessions.delete(message.sessionId);
       return;
@@ -116,7 +134,13 @@ workerSelf.onmessage = (event) => {
       runSession(message.sessionId, message.runId);
     }
   } catch (cause) {
-    if (message.kind === 'run' || message.kind === 'resume') {
+    if (message.kind === 'prepare') {
+      post({
+        kind: 'prepare-error',
+        requestId: message.requestId,
+        message: cause instanceof Error ? cause.message : String(cause),
+      });
+    } else if (message.kind === 'run' || message.kind === 'resume') {
       post({
         kind: 'error',
         sessionId: message.sessionId,

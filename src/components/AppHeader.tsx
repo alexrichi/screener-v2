@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Menu, Popover } from '@base-ui/react';
 import {
+  AppWindow,
   ChevronRight,
+  Copy,
   Download,
   Menu as MenuIcon,
   Moon,
@@ -21,6 +24,7 @@ import { openPartner } from '../lib/partner';
 import { CHANGELOG_URL, REPORT_BUG_URL, openExternal } from '../lib/external';
 import { installUpdate, useUpdateStatus } from '../lib/updates';
 import { VENUE_CATALOG, venueLabel } from '../venues/catalog';
+import { MAIN_WINDOW_ID } from '../lib/windows';
 import { VenueIcon } from '../venues/venueIcons';
 import { useTheme } from '../ui/theme';
 import { cn } from '../ui/cn';
@@ -45,11 +49,20 @@ interface Props {
   onClose: (id: string) => void;
   onMove: (from: string, to: string) => void;
   onAdd: (symbol: string) => void;
-  onRefresh: () => void;
+  onReloadData: () => void;
   onOpenSettings: () => void;
   aiOpen: boolean;
   /** Clamped sidebar width; when open it also offsets the tab strip. */
   aiWidth: number;
+  /** Live desktop windows; empty in the browser. */
+  windows?: ScreenerWindowInfo[];
+  /** This window's app id; `main` in the browser. */
+  windowId?: string;
+  onMoveToNewWindow?: (tabId: string) => void;
+  onDuplicateToNewWindow?: (tabId: string) => void;
+  onDuplicateToWindow?: (tabId: string, windowId: string) => void;
+  onMoveToWindow?: (tabId: string, windowId: string) => void;
+  onFocusWindow?: (windowId: string) => void;
 }
 
 export function AppHeader({
@@ -64,10 +77,17 @@ export function AppHeader({
   onClose,
   onMove,
   onAdd,
-  onRefresh,
+  onReloadData,
   onOpenSettings,
   aiOpen,
   aiWidth,
+  windows = [],
+  windowId = 'main',
+  onMoveToNewWindow,
+  onDuplicateToNewWindow,
+  onDuplicateToWindow,
+  onMoveToWindow,
+  onFocusWindow,
 }: Props) {
   const { theme, toggleTheme } = useTheme();
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -76,8 +96,19 @@ export function AppHeader({
   const [query, setQuery] = useState('');
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
+  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tabId: string } | null>(
+    null,
+  );
   const searchRef = useRef<HTMLInputElement | null>(null);
   const windowApi = typeof window === 'undefined' ? undefined : window.screenerWindow;
+  const isMain = windowId === 'main';
+  const otherWindows = windows.filter((win) => win.id !== windowId);
+  // Extra windows get explicit main-window actions; keep main out of the
+  // generic move list there so the same target is not offered twice.
+  const moveTargets =
+    windowId === MAIN_WINDOW_ID
+      ? otherWindows
+      : otherWindows.filter((win) => win.id !== MAIN_WINDOW_ID);
 
   useEffect(() => {
     windowApi?.setTitleBarTheme(theme);
@@ -88,6 +119,20 @@ export function AppHeader({
     setQuery('');
     requestAnimationFrame(() => searchRef.current?.focus());
   }, [pickerOpen]);
+
+  useEffect(() => {
+    if (!tabMenu) return;
+    const close = () => setTabMenu(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close();
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [tabMenu]);
 
   const matches = useMemo(() => {
     const needle = query.trim().toUpperCase();
@@ -171,10 +216,10 @@ export function AppHeader({
                           </Menu.Item>
                           <Menu.Item
                             className={menuItemClass}
-                            onClick={onRefresh}
+                            onClick={onReloadData}
                             disabled={loading}
                           >
-                            Refresh markets
+                            Reload data
                           </Menu.Item>
                           <Menu.Item
                             className={menuItemClass}
@@ -278,6 +323,79 @@ export function AppHeader({
                           >
                             Close
                           </Menu.Item>
+                          {windowApi && onMoveToNewWindow ? (
+                            <>
+                              <Menu.Separator className="my-1 h-px bg-border" />
+                              <Menu.Item
+                                className={menuItemClass}
+                                onClick={() => {
+                                  if (activeId) onMoveToNewWindow(activeId);
+                                }}
+                                disabled={!activeId}
+                              >
+                                <AppWindow className="size-3.5 text-muted-foreground" />
+                                Move this workspace to new window
+                              </Menu.Item>
+                              {otherWindows.length > 0 && onMoveToWindow ? (
+                                <Menu.SubmenuRoot>
+                                  <Menu.SubmenuTrigger className={submenuTriggerClass}>
+                                    Move this workspace to
+                                    <ChevronRight className="ml-auto size-3.5 text-muted-foreground" />
+                                  </Menu.SubmenuTrigger>
+                                  <Menu.Portal>
+                                    <Menu.Positioner
+                                      side="right"
+                                      align="start"
+                                      sideOffset={4}
+                                      className="z-50 outline-none"
+                                    >
+                                      <Menu.Popup className={menuPopupClass}>
+                                        {otherWindows.map((win) => (
+                                          <Menu.Item
+                                            key={win.id}
+                                            className={menuItemClass}
+                                            onClick={() => {
+                                              if (activeId) onMoveToWindow(activeId, win.id);
+                                            }}
+                                          >
+                                            <AppWindow className="size-3.5 text-muted-foreground" />
+                                            <span className="min-w-0 flex-1 truncate">
+                                              {win.title || win.id}
+                                            </span>
+                                          </Menu.Item>
+                                        ))}
+                                      </Menu.Popup>
+                                    </Menu.Positioner>
+                                  </Menu.Portal>
+                                </Menu.SubmenuRoot>
+                              ) : null}
+                              {windows.length > 1 && onFocusWindow ? (
+                                <>
+                                  <Menu.Separator className="my-1 h-px bg-border" />
+                                  <div className="px-2 pb-1 pt-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                                    Windows
+                                  </div>
+                                  {windows.map((win) => (
+                                    <Menu.Item
+                                      key={win.id}
+                                      className={menuItemClass}
+                                      onClick={() => onFocusWindow(win.id)}
+                                      disabled={win.id === windowId}
+                                    >
+                                      <span className="min-w-0 flex-1 truncate">
+                                        {win.title || win.id}
+                                      </span>
+                                      {win.id === windowId ? (
+                                        <span className="text-[10px] text-muted-foreground">
+                                          this
+                                        </span>
+                                      ) : null}
+                                    </Menu.Item>
+                                  ))}
+                                </>
+                              ) : null}
+                            </>
+                          ) : null}
                         </Menu.Popup>
                       </Menu.Positioner>
                     </Menu.Portal>
@@ -376,6 +494,11 @@ export function AppHeader({
                 setDragId(null);
                 setOverId(null);
               }}
+              onContextMenu={(event) => {
+                if (!windowApi || !onMoveToNewWindow) return;
+                event.preventDefault();
+                setTabMenu({ x: event.clientX, y: event.clientY, tabId: tab.id });
+              }}
               className={cn(
                 'group flex shrink-0 items-center self-center rounded-md border transition-colors',
                 dragging && 'opacity-40',
@@ -403,11 +526,19 @@ export function AppHeader({
                   {layoutLabel(tab.layout)}
                 </span>
               </button>
-              {tabs.length > 1 ? (
+              {windowApi || tabs.length > 1 ? (
                 <button
                   type="button"
                   onClick={() => onClose(tab.id)}
-                  title="Close workspace"
+                  title={
+                    windowId === 'main'
+                      ? tabs.length === 1
+                        ? 'Close app (workspace stays saved)'
+                        : 'Close workspace'
+                      : tabs.length === 1
+                        ? 'Close window'
+                        : 'Close workspace'
+                  }
                   className={cn(
                     'mr-1 inline-flex size-5 items-center justify-center rounded text-muted-foreground/60 hover:bg-black/20 hover:text-negative',
                     active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
@@ -495,29 +626,143 @@ export function AppHeader({
             <span>{updateStatus.version ? `Update ${updateStatus.version}` : 'Update ready'}</span>
           </button>
         ) : null}
-        <span
-          className={cn('size-1.5 rounded-full', statusTone)}
-          title={error ?? (loading ? 'Refreshing' : 'Connected')}
-        />
-        <span className="hidden items-center gap-1 text-[11px] text-muted-foreground xl:flex">
-          <span className="font-medium text-foreground/80">{venueSummary}</span>
-          <span className="text-muted-foreground/60">·</span>
-          <span className="font-mono tabular-nums">{formatClock(updatedAt)}</span>
-        </span>
-        <IconButton label="Refresh markets" onClick={onRefresh} disabled={loading}>
+        {isMain ? (
+          <>
+            <span
+              className={cn('size-1.5 rounded-full', statusTone)}
+              title={error ?? (loading ? 'Refreshing' : 'Connected')}
+            />
+            <span className="hidden items-center gap-1 text-[11px] text-muted-foreground xl:flex">
+              <span className="font-medium text-foreground/80">{venueSummary}</span>
+              <span className="text-muted-foreground/60">·</span>
+              <span className="font-mono tabular-nums">{formatClock(updatedAt)}</span>
+            </span>
+          </>
+        ) : null}
+        <IconButton label="Reload data" onClick={onReloadData} disabled={loading}>
           <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
         </IconButton>
-        <IconButton
-          label={theme === 'dark' ? 'Light theme' : 'Dark theme'}
-          onClick={toggleTheme}
-        >
-          {theme === 'dark' ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
-        </IconButton>
-        <IconButton label="Settings" onClick={onOpenSettings}>
-          <Settings className="size-3.5" />
-        </IconButton>
+        {isMain ? (
+          <>
+            <IconButton
+              label={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+              onClick={toggleTheme}
+            >
+              {theme === 'dark' ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
+            </IconButton>
+            <IconButton label="Settings" onClick={onOpenSettings}>
+              <Settings className="size-3.5" />
+            </IconButton>
+          </>
+        ) : null}
       </div>
     </header>
+
+    {tabMenu && onMoveToNewWindow
+      ? createPortal(
+          <div
+            className="fixed z-[70] w-56 rounded-lg border border-border bg-popover p-1 text-[12px] shadow-2xl"
+            style={{
+              left: Math.min(tabMenu.x, window.innerWidth - 240),
+              top: Math.min(tabMenu.y, window.innerHeight - 330),
+            }}
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            {onDuplicateToNewWindow ? (
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent"
+                onClick={() => {
+                  onDuplicateToNewWindow(tabMenu.tabId);
+                  setTabMenu(null);
+                }}
+              >
+                <Copy className="size-3.5 text-muted-foreground" />
+                Open in new window
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent"
+              onClick={() => {
+                onMoveToNewWindow(tabMenu.tabId);
+                setTabMenu(null);
+              }}
+            >
+              <AppWindow className="size-3.5 text-muted-foreground" />
+              Move to a new window
+            </button>
+            {windowApi && windowId !== MAIN_WINDOW_ID && onMoveToWindow ? (
+              <>
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent"
+                  onClick={() => {
+                    onMoveToWindow(tabMenu.tabId, MAIN_WINDOW_ID);
+                    setTabMenu(null);
+                  }}
+                >
+                  <AppWindow className="size-3.5 text-muted-foreground" />
+                  Move to the main window
+                </button>
+                {onDuplicateToWindow ? (
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent"
+                    onClick={() => {
+                      onDuplicateToWindow(tabMenu.tabId, MAIN_WINDOW_ID);
+                      setTabMenu(null);
+                    }}
+                  >
+                    <Copy className="size-3.5 text-muted-foreground" />
+                    Duplicate in the main window
+                  </button>
+                ) : null}
+              </>
+            ) : null}
+            {moveTargets.length > 0 && onMoveToWindow ? (
+              <>
+                <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                  Move to
+                </div>
+                {moveTargets.map((win) => (
+                  <button
+                    key={win.id}
+                    type="button"
+                    className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent"
+                    onClick={() => {
+                      onMoveToWindow(tabMenu.tabId, win.id);
+                      setTabMenu(null);
+                    }}
+                  >
+                    <AppWindow className="size-3.5 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate">{win.title || win.id}</span>
+                  </button>
+                ))}
+              </>
+            ) : null}
+            <div className="my-1 h-px bg-border" />
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent"
+              onClick={() => {
+                onClose(tabMenu.tabId);
+                setTabMenu(null);
+              }}
+            >
+              <X className="size-3.5 text-muted-foreground" />
+              {windowId === 'main'
+                ? tabs.length === 1
+                  ? 'Close app'
+                  : 'Close workspace'
+                : tabs.length === 1
+                  ? 'Close window'
+                  : 'Close workspace'}
+            </button>
+          </div>,
+          document.body,
+        )
+      : null}
 
     <Modal
       open={aboutOpen}

@@ -6,8 +6,9 @@ requests, implement, test, verify, and avoid regressions. Throughout this file,
 
 Screener v2 is a multi-venue crypto screener (Binance, OKX, Bybit, Bitget,
 Hyperliquid, Coinbase): Vela charts, Pine Script indicators and scans, and a
-compact table in a single Vite app. It uses public market data only. There is no
-backend, auth, order execution, Electron shell, or Nautilus integration yet.
+compact table in a single Vite app. It uses public market data only. The same
+app ships as an Electron desktop shell (one process, multiple windows); there
+is no backend, auth, order execution, or Nautilus integration.
 
 ---
 
@@ -92,7 +93,7 @@ pane, a working scan, or a persisted layout.
 src/
   App.tsx                         composition root; persisted app state and scan orchestration
   components/
-    AppHeader.tsx                 brand, workspace tabs, "+" picker, status, refresh,
+    AppHeader.tsx                 brand, workspace tabs, "+" picker, status, reload data,
                                   theme and app settings
     AiSidebar.tsx                 left AI sidebar: assistant-ui chat, history, attachments,
                                   dictation
@@ -109,7 +110,7 @@ src/
     assistant-ui/                 assistant-ui registry kit (thread, composer, tool UI)
     ui/                           shadcn shims used by the registry kit (Base UI)
     VelaWorkspaceHost.tsx         Vela workspace per tab; cells, active-cell sync, Pine apply,
-                                  source-code legend action
+                                  source-code legend action, flush() before a tab move
     ScreenerTable.tsx             server-owned market table, metric columns, quick filters,
                                   favorites, column actions
     PinePanel.tsx                 script editor with tabs, saved scripts, apply and scan controls;
@@ -162,11 +163,14 @@ src/
     velaReplay.ts                 Replay topbar attachment; bridge to the app-owned bar
     velaPanels.tsx                Vela side-panel registration and React portal bridge
     velaScripts.ts                per-cell persistence for external script indicators
-    usePersistedState.ts          localStorage-backed state with runtime validation
+    usePersistedState.ts          localStorage-backed state with runtime validation,
+                                  read-before-write and storage sync ({sync:false} opts out)
     view.ts                       default screener view and its validator
     scaleState.ts                 zoom payload validation and cache rules
     velaScale.ts                  cell-scope persisted zoom level
     velaTheme.ts                  dark/light Vela theme matching the app tokens
+    windows.ts                    MAIN_WINDOW_ID, tab owner helpers, per-window
+                                  active key, dead-owner prune
     strategyRuns.ts               per-tab strategy runs fed by chart.on('script:run')
   scan/
     extractPlots.ts               last finite plot value for the scan table
@@ -213,8 +217,11 @@ sidecar/
   ws.ts                           generic ref-counted venue WebSocket stream
   venueStreams.ts                 OKX / Bybit / Bitget / Hyperliquid subscription specs
 electron/
-  main.cjs                        desktop shell: sidecar child, static server, window
-  preload.cjs                     narrow title-bar/window IPC bridge
+  main.cjs                        desktop shell: sidecar child, one static server,
+                                  window map with windows.json restore, per-sender
+                                  window IPC, main close quits, smoke main-only
+  preload.cjs                     narrow title-bar/window IPC bridge with windowId
+                                  and reserve/open/close/list/focus windows-changed
   build-sidecar.mjs               esbuild bundle of sidecar/server.ts for packaging
 scripts/build-library-catalog.mjs regenerates src/data/luxalgoCatalog.json
 test/market.test.ts               pure logic tests
@@ -1107,6 +1114,64 @@ connected display, clamps the size to that display's work area and keeps the
 title bar on screen, and saves on resize/move/maximize plus close. The smoke
 result includes `titlebar.bridge`, `paddingRight`, `appRegion`, and `build`.
 
+**Multiple desktop windows share one tab list.** `screener.tabs` is global;
+`WorkspaceTab.owner` (`lib/windows.ts`) names the window that renders the tab
+and an absent owner means the main window. Every window keeps the full list in
+state and only renders `ownedTabs(windowId)`; the active tab is per window
+(`screener.activeTab` for main, `screener.activeTab.window.<id>` for extras).
+Moves and `Open in new window` write `screener.tabs` and the target window's
+active key synchronously before `reserve-window` / `open-window`, so the new
+window renders its workspace at once. A new window cascades from the source's
+restored (unmaximized) bounds, offset by 32 px, so a maximized source stays
+visible and clickable behind it. Chromium's occlusion and background throttling
+are disabled (`disable-backgrounding-occluded-windows`,
+`disable-renderer-backgrounding`, `disable-background-timer-throttling`) so a
+window revealed by another one's close keeps painting; a renderer that stays
+`unresponsive` for 5 s is reloaded (main) or its window closed (extra). Closing
+an extra raises main above other apps (a brief always-on-top pulse, since
+Windows can deny a background focus request) and focuses its webContents;
+`Ctrl+Alt+R` reloads the focused window from the main process even when its
+renderer is stalled. The main process keeps window bounds in
+`windows.json` under `userData` (legacy `window.json`), remembers a window on
+creation so a crash before its first resize still restores, and restores extras
+before main so the main renderer sees every live id at boot. Main close quits
+the app and keeps the entries (`isQuitting`); an extra close forgets its entry
+and broadcasts `windows-changed`, and main prunes the dead owners' tabs (plus
+their strategy runs). The last tab X on main quits but the tab stays saved; the
+last move out of main auto-creates a default workspace, while an extra window's
+last move or X closes the window. A move calls `handle.flush()` first, writing
+the pending tab fields and the workspace document the new host reads. Same
+origin means shared localStorage: `usePersistedState` adopts other-window
+writes through `storage` events with a read-before-write guard; Pine editor
+tabs, the AI open/width and the AI chat store opt out (`{sync:false}`), and
+named layouts pick up other windows through a `storage` listener. Every window
+sends a fresh `alerts.config` on connect from the shared rules; a toast fires
+in every window, but sound and the system notification fire on main only (a
+browser tab with no bridge counts as main). Each window titles itself
+`<symbol> · <layout> — Screener`, so the taskbar tells windows apart. Extra
+windows keep the logo, menu, tabs, `+`, Reload data and the update action, and
+hide the venue status, the theme toggle and app settings. Without
+the bridge there is one main window: the Window menu actions stay disabled, the
+tab Move context stays hidden, `Open in new window` toasts, and a lone main tab
+hides its X. AI tools never cross windows: a target owned by another window
+returns null instead of falling back to this chart, Pine tabs and chats are
+per-window, and shared stores (library, settings) converge by last-write-wins.
+The tab list is last-write-wins too; moves and opens write it synchronously
+before the window appears, so the realistic paths are ordered. The screener row
+menu offers `Open in new window` (desktop only). A tab's context menu offers
+`Open in new window` (a copy of that workspace, document included, in a new
+window; the source tab stays) and `Move to a new window` (it opens a copy, and
+the copy's window reports `screener:window-ready` from the host after its active
+cell's first `history:complete` plus one animation frame; only then the source
+closes the tab, through the same
+`closeTab` path as the X button and inside `flushSync`. A scheduled async commit
+lets Vela start a frame between the update and the unmount, and its canvas
+teardown then stalls the source renderer; a synchronous commit is the fix, not a
+delay. The copy gets a new id and the AI target follows it; the source window
+keeps its other tabs), plus `Move to <window>`; in an extra window
+it also offers `Move to the main window` and `Duplicate in the main window`. The
+hamburger Window menu moves the active workspace and focuses the target.
+
 **Updater preferences live in the main process.** `updater.json` under
 `userData` holds `{ autoCheck: true, installOnQuit: false }`; the Settings
 Updates tab writes it immediately. The updater checks 10 s after launch and
@@ -1440,6 +1505,22 @@ Useful browser probes:
   connected falls back to the default 1440×900, an oversized saved window clamps
   to the display work area, a negative `y` keeps the title bar on screen, and a
   1366×768 primary caps the default size.
+- Two windows on two monitors: move the active workspace to a new window from
+  the tab context menu, both windows stay live with their own tabs, and a
+  restart restores both. Closing the extra window kills its tabs (main prunes
+  them); closing the main window quits the app. Closing the last main tab quits
+  but keeps the tab saved. A screener row's `Open in new window` opens that
+  symbol in a fresh window. An alert sounds and notifies on the main window
+  only, and each window's title names its own symbol and layout. A tab's
+  `Open in new window` copies the workspace document: both windows run their own
+  live subscriptions, the source tab stays, and a restart restores both; `Move
+  to a new window` opens a copy there and closes the source tab after a moment,
+  keeping the source window's other tabs; repeat a move twice and the source
+  renderer stays responsive. An extra window's tab menu also moves or duplicates
+  the tab into main and focuses it.
+- `Reload data` (header button and File menu) drops the cached bars and reloads
+  every cell of the active tab at its full depth: the `/bars` request carries no
+  `from`, indicators re-run, drawings stay, and the table snapshot refreshes.
 - Toggling the theme updates both the app tokens and the native title-bar
   overlay colors.
 - Reloading restores tabs, layout, active cell, theme, open side panel, and the applied Pine
@@ -1530,9 +1611,9 @@ reaching into `node_modules` or the peer `../Vela` checkout:
 The docs page exposes "View as Markdown"; the LLM index is
 <https://docs.luxalgo.com/llms.mdx/vela/content.md>. Vite and `tsconfig` resolve
 `@luxalgo/vela` to the local `../Vela/src` checkout; `package.json` keeps the npm
-pin as a fallback and must name the same minor: `^0.11.1`.
+pin as a fallback and must name the same minor: `^0.11.2`.
 
-The checkout must be Vela 0.11.1 or newer. Since 0.10.7 `cell.timeframe` and
+The checkout must be Vela 0.11.2 or newer. Since 0.10.7 `cell.timeframe` and
 `cell.priceStyle` are the values the chart shows (a provider or style fallback),
 while `cell.requestedTimeframe` and `cell.requestedPriceStyle` are the user's
 choices: persist and capture the requested values, display the shown ones.
@@ -1599,12 +1680,16 @@ pan/zoom gesture, so a 5000-bar script cannot hitch the drag. Forced runs
 (inputs, history completion, first paint) bypass the cooldown. The run itself
 happens in a module worker (`engine.worker.ts`) through `workerClient.ts`; one
 worker belongs to one `PineEngine`, sessions are multiplexed by id, and an idle
-worker is terminated after 30 s. Pending worker replies are keyed by
+worker is terminated after 30 s. The host disposes its engines when the
+workspace unmounts (tab close or move), so a heavy run cannot outlive its chart.
+Pending worker replies are keyed by
 `sessionId:runId`; each indicator runner starts its own run counter at 1, so two
 indicators in one cell must not share a reply slot. `PineEngine` keeps the Vela mapping, alert
 deduplication, snapshot and cooldown on the main thread. `prepare()` compiles
-once on the main thread for the input/meta schema; the worker compiles its own
-copy on the first run. The worker owns `session.ts` state: bars, inputs, visible
+in the worker for the input/meta schema — the main thread never runs the
+lexer/parser, so mounting a large library script cannot stall the UI — and the
+worker reuses that compiled program for its runs; worker-less hosts
+(Node/Vitest) compile locally. The worker owns `session.ts` state: bars, inputs, visible
 range, lower/foreign caches and nested probe results. `request.security` returns
 `needs`; the main thread fetches the series and posts `resume`. The prepared token
 carries `source`, `instanceId`, `shortName` and `overlay`; `modelOf` takes

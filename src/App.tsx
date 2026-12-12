@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Toaster, toast } from 'sonner';
 import type {
   AlertEvent,
@@ -51,6 +52,7 @@ import {
   MAX_LAYOUTS,
   createLayout,
   duplicateLayout,
+  LAYOUTS_KEY,
   layoutsJson,
   parseLayoutsFile,
   persistLayouts,
@@ -67,6 +69,18 @@ import { setChartMenuBridge } from './lib/velaContextMenu';
 import { setTradingLineActionHandler } from './lib/velaAlertLines';
 import { alertRules, removeAlertRule, setAlertOpenHandler, setAlertSound } from './lib/alerts';
 import { resolveAlertChart } from './lib/alertTarget';
+import {
+  activeTabKey,
+  addOwnedTab,
+  MAIN_WINDOW_ID,
+  moveTabOwner,
+  nextActiveTabId,
+  ownedTabs as ownedTabsOf,
+  pruneDeadOwners,
+  tabOwner,
+  windowIdFromBridge,
+  workspaceStorageKey,
+} from './lib/windows';
 import {
   VelaWorkspaceHost,
   type ScriptApplyReport,
@@ -157,7 +171,6 @@ import { useScanner } from './scan/useScanner';
 import { useTheme } from './ui/theme';
 import { Button, Input } from './ui/primitives';
 import { Modal } from './ui/overlays';
-import { sameVelaSymbol } from './venues/instrument';
 import { DEFAULT_SCREENER_VENUES, isVenueSelection, VENUE_IDS } from './venues/catalog';
 
 const DEFAULT_SETTINGS: Settings = {
@@ -171,6 +184,9 @@ const DEFAULT_SETTINGS: Settings = {
   rsiPeriod: 14,
   alertSound: 'beep',
 };
+
+/** A moved tab closes in the source window even if the new one never paints. */
+const MOVE_READY_TIMEOUT_MS = 15_000;
 
 function isPineInputs(value: unknown): value is PineInputValues {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -196,7 +212,8 @@ function isWorkspaceTab(value: unknown): value is WorkspaceTab {
     (tab.pineInputs === undefined || isPineInputs(tab.pineInputs)) &&
     (tab.pineProps === undefined || isPineInputs(tab.pineProps)) &&
     (tab.layoutId === undefined || isString(tab.layoutId)) &&
-    (tab.favoriteListId === undefined || isString(tab.favoriteListId))
+    (tab.favoriteListId === undefined || isString(tab.favoriteListId)) &&
+    (tab.owner === undefined || isString(tab.owner))
   );
 }
 
@@ -278,8 +295,38 @@ function uniqueName(items: SavedIndicator[], name: string): string {
   return candidate;
 }
 
+/** The new window reads `screener.tabs` on boot, so the list is written before it opens. */
+function writeTabsNow(tabs: readonly WorkspaceTab[]): void {
+  try {
+    localStorage.setItem('screener.tabs', JSON.stringify(tabs));
+  } catch {
+    /* storage can be full; the state keeps the session value */
+  }
+}
+
+function writeActiveTabNow(windowId: string, tabId: string): void {
+  try {
+    localStorage.setItem(activeTabKey(windowId), JSON.stringify(tabId));
+  } catch {
+    /* storage can be full; the window falls back to its first tab */
+  }
+}
+
+/** Clone a tab's persisted Vela document so the copy boots from the same workspace. */
+function copyWorkspaceDocument(fromId: string, toId: string): void {
+  try {
+    const doc = localStorage.getItem(workspaceStorageKey(fromId));
+    if (doc !== null) localStorage.setItem(workspaceStorageKey(toId), doc);
+  } catch {
+    /* storage can be full; the copy boots from the tab fields */
+  }
+}
+
 export default function App() {
   const { theme } = useTheme();
+  const windowId = windowIdFromBridge(
+    typeof window === 'undefined' ? null : window.screenerWindow?.windowId,
+  );
   const [settings, setSettings] = usePersistedState<Settings>(
     'screener.settings',
     DEFAULT_SETTINGS,
@@ -367,10 +414,20 @@ export default function App() {
     isWorkspaceTabs,
   );
   const [activeTabId, setActiveTabId] = usePersistedState<string>(
-    'screener.activeTab',
+    activeTabKey(windowId),
     tabs[0]?.id ?? '',
     isString,
   );
+  const [liveWindows, setLiveWindows] = useState<ScreenerWindowInfo[]>([]);
+  const liveWindowsRef = useRef(liveWindows);
+  liveWindowsRef.current = liveWindows;
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  // Tabs moved into a new window close in the source only once that window has
+  // painted its workspace; keyed by the new window id.
+  const pendingMovesRef = useRef(new Map<string, { timer: number; finish: () => void }>());
+  const activeTabIdRef = useRef(activeTabId);
+  activeTabIdRef.current = activeTabId;
   const [view, setView] = usePersistedState<ScreenerView>(
     'screener.view',
     DEFAULT_VIEW,
@@ -386,11 +443,13 @@ export default function App() {
     PINE_TABS_KEY,
     [readLegacyPineTab()],
     isPineTabs,
+    { sync: false },
   );
   const [activePineTabId, setActivePineTabId] = usePersistedState<string>(
     PINE_ACTIVE_TAB_KEY,
     'main',
     isString,
+    { sync: false },
   );
   const [library, setLibrary] = usePersistedState<IndicatorLibrary>(
     INDICATOR_LIBRARY_KEY,
@@ -484,8 +543,12 @@ export default function App() {
   const [layoutDelete, setLayoutDelete] = useState<LayoutItem | null>(null);
   const [layoutOverwrite, setLayoutOverwrite] = useState<LayoutItem | null>(null);
   const layoutImportRef = useRef<HTMLInputElement | null>(null);
-  const [aiOpen, setAiOpen] = usePersistedState<boolean>('screener.ai.open', false, isBoolean);
-  const [aiWidth, setAiWidth] = usePersistedState<number>('screener.ai.width', 380, isNumber);
+  const [aiOpen, setAiOpen] = usePersistedState<boolean>('screener.ai.open', false, isBoolean, {
+    sync: false,
+  });
+  const [aiWidth, setAiWidth] = usePersistedState<number>('screener.ai.width', 380, isNumber, {
+    sync: false,
+  });
   const [aiTarget, setAiTarget] = useState<AiScriptTarget | null>(null);
   const aiTargetRef = useRef(aiTarget);
   aiTargetRef.current = aiTarget;
@@ -528,6 +591,12 @@ export default function App() {
     () => activeWorkspace()?.workspace() ?? null,
     [activeWorkspace],
   );
+
+  const reloadData = useCallback(() => {
+    // The chart re-fetches its history; the table snapshot refreshes with it.
+    handlesRef.current.get(activeTabId)?.reloadData();
+    void refresh();
+  }, [activeTabId, refresh]);
 
   const closeReplay = useCallback(() => setReplayOpen(false), []);
 
@@ -638,7 +707,87 @@ export default function App() {
     [activeWorkspace, library.items, refreshIndicatorRows, setLibrary],
   );
 
-  const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? null;
+  // The full list is shared by every window; only this window's tabs render here.
+  const ownedTabs = useMemo(() => ownedTabsOf(tabs, windowId), [tabs, windowId]);
+  const activeTab =
+    ownedTabs.find((tab) => tab.id === activeTabId) ?? ownedTabs[0] ?? null;
+
+  // Closing an extra window kills its tabs: main prunes them when the shell
+  // reports the new window list. The preload offers no unsubscribe, so the
+  // listener registers once. Prune from the functional state: a move and an
+  // immediate close can arrive before React has committed the owner change, and
+  // reading a ref would put the moved tab back into main.
+  const pruneToWindows = useCallback(
+    (windows: ScreenerWindowInfo[]) => {
+      if (windowId !== MAIN_WINDOW_ID) return;
+      const liveIds = windows.map((win) => win.id);
+      setTabs((prev) => {
+        const pruned = pruneDeadOwners(prev, liveIds);
+        if (pruned.removedIds.length === 0) return prev;
+        for (const removedId of pruned.removedIds) clearStrategyRuns(removedId);
+        return pruned.tabs;
+      });
+    },
+    [setTabs, windowId],
+  );
+
+  useEffect(() => {
+    const api = typeof window === 'undefined' ? undefined : window.screenerWindow;
+    if (!api) return;
+    let cancelled = false;
+    void api
+      .listWindows()
+      .then((windows) => {
+        if (cancelled) return;
+        setLiveWindows(windows);
+        pruneToWindows(windows);
+      })
+      .catch(() => {});
+    api.onWindowsChanged((payload) => {
+      if (cancelled) return;
+      setLiveWindows(payload.windows);
+      if (!payload.quitting) pruneToWindows(payload.windows);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pruneToWindows]);
+
+  useEffect(() => {
+    const api = typeof window === 'undefined' ? undefined : window.screenerWindow;
+    if (!api) return;
+    const off = api.onWindowReady((id) => {
+      const pending = pendingMovesRef.current.get(id);
+      if (!pending) return;
+      pendingMovesRef.current.delete(id);
+      window.clearTimeout(pending.timer);
+      // Commit like a click does: a scheduled async render lets Vela start a
+      // frame between the update and the unmount, and its canvas teardown then
+      // stalls the renderer.
+      flushSync(() => pending.finish());
+    });
+    return () => {
+      off();
+      for (const pending of pendingMovesRef.current.values()) window.clearTimeout(pending.timer);
+      pendingMovesRef.current.clear();
+    };
+  }, []);
+
+  // The layouts store is plain state; pick up saves from the other windows.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== LAYOUTS_KEY) return;
+      setLayouts(readLayouts());
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  useEffect(() => {
+    document.title = activeTab
+      ? `${symbolLabel(activeTab.symbol)} · ${layoutLabel(activeTab.layout)} — Screener`
+      : 'Screener';
+  }, [activeTab]);
   // Each tab shows its own list; the global pick is the fallback and the
   // default for a tab that never chose one.
   const activeFavorites = favoriteListById(
@@ -713,9 +862,9 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (activeTabId && tabs.some((tab) => tab.id === activeTabId)) return;
-    setActiveTabId(tabs[0]?.id ?? '');
-  }, [activeTabId, tabs, setActiveTabId]);
+    if (activeTabId && ownedTabs.some((tab) => tab.id === activeTabId)) return;
+    setActiveTabId(ownedTabs[0]?.id ?? '');
+  }, [activeTabId, ownedTabs, setActiveTabId]);
 
   useEffect(() => {
     setActiveVelaTab(activeTabId);
@@ -1007,7 +1156,7 @@ export default function App() {
         activeFavorites.id,
       );
       newTabRef.current = tab.id;
-      setTabs((prev) => [...prev, tab]);
+      setTabs((prev) => addOwnedTab(prev, tab, windowId));
       setActiveTabId(tab.id);
     },
     [
@@ -1016,6 +1165,7 @@ export default function App() {
       setActiveTabId,
       setTabs,
       settings.defaultLayout,
+      windowId,
     ],
   );
 
@@ -1025,28 +1175,26 @@ export default function App() {
 
   const closeTab = useCallback(
     (id: string) => {
+      if (!ownedTabs.some((tab) => tab.id === id)) return;
+      // The last workspace of a window closes the window, not the tab: main quits
+      // the app, an extra window lets main prune its tabs once it is gone.
+      if (ownedTabs.length <= 1) {
+        if (windowId === MAIN_WINDOW_ID) window.screenerWindow?.quit();
+        else window.screenerWindow?.closeWindow();
+        return;
+      }
       clearStrategyRuns(id);
       setTabs((prev) => {
-        if (prev.length <= 1) return prev;
-        const index = prev.findIndex((tab) => tab.id === id);
-        if (index < 0) return prev;
-        const rest = prev.filter((tab) => tab.id !== id);
-        if (id === activeTabId) {
-          setActiveTabId(rest[Math.min(index, rest.length - 1)]?.id ?? '');
-        }
-        return rest;
+        const next = prev.filter((tab) => tab.id !== id);
+        if (id === activeTabId) setActiveTabId(nextActiveTabId(ownedTabs, id, activeTabId));
+        return next;
       });
     },
-    [activeTabId, setActiveTabId, setTabs],
+    [activeTabId, ownedTabs, setActiveTabId, setTabs, windowId],
   );
 
-  const closeTabBySymbol = useCallback(
-    (symbol: string) => {
-      const tab = tabs.find((item) => sameVelaSymbol(item.symbol, symbol));
-      if (tab) closeTab(tab.id);
-    },
-    [closeTab, tabs],
-  );
+  const closeTabRef = useRef(closeTab);
+  closeTabRef.current = closeTab;
 
   const moveTab = useCallback(
     (from: string, to: string) => {
@@ -1061,6 +1209,202 @@ export default function App() {
       });
     },
     [setTabs],
+  );
+
+  /** Persist the tab's workspace and merge the debounced fields before an owner change. */
+  const flushTab = useCallback((tabId: string): WorkspaceTab[] => {
+    const patch = handlesRef.current.get(tabId)?.flush();
+    const base = tabsRef.current;
+    if (!patch) return base;
+    const next = base.map((tab) => (tab.id === tabId ? { ...tab, ...patch } : tab));
+    tabsRef.current = next;
+    return next;
+  }, []);
+
+  /** Flush a tab's pending fields and return it with its window's tabs. */
+  const ownedSourceTab = useCallback(
+    (tabId: string): { base: WorkspaceTab[]; owned: WorkspaceTab[]; tab: WorkspaceTab } | null => {
+      const base = flushTab(tabId);
+      const owned = ownedTabsOf(base, windowId);
+      const tab = owned.find((item) => item.id === tabId);
+      return tab ? { base, owned, tab } : null;
+    },
+    [flushTab, windowId],
+  );
+
+  /** A window keeps one workspace: main gains a default tab, an extra window closes. */
+  const keepLastTab = useCallback(
+    (owned: WorkspaceTab[], base: WorkspaceTab[]): { next: WorkspaceTab[]; activeId: string } => {
+      if (owned.length !== 1 || windowId !== MAIN_WINDOW_ID) {
+        return { next: base, activeId: '' };
+      }
+      const fallback = makeTab(
+        'BTCUSDT',
+        settings.defaultLayout,
+        activeTab?.timeframe ?? '15',
+        activeFavorites.id,
+      );
+      return { next: addOwnedTab(base, fallback, windowId), activeId: fallback.id };
+    },
+    [activeFavorites.id, activeTab?.timeframe, settings.defaultLayout, windowId],
+  );
+
+  /** A screener row opens its own window; this window's tabs and active tab stay put. */
+  const openSymbolInNewWindow = useCallback(
+    async (symbol: string) => {
+      const api = typeof window === 'undefined' ? undefined : window.screenerWindow;
+      if (!api) {
+        toast.info('Windows are available in the desktop app');
+        return;
+      }
+      const id = await api.reserveWindow();
+      if (!id) {
+        toast.error('Window limit reached');
+        return;
+      }
+      const tab = makeTab(
+        symbol,
+        settings.defaultLayout,
+        activeTab?.timeframe ?? '15',
+        activeFavorites.id,
+      );
+      const next = addOwnedTab(tabsRef.current, tab, id);
+      writeTabsNow(next);
+      setTabs(next);
+      writeActiveTabNow(id, tab.id);
+      api.openWindow(id);
+    },
+    [activeFavorites.id, activeTab?.timeframe, setTabs, settings.defaultLayout],
+  );
+
+  const moveTabToWindow = useCallback(
+    (tabId: string, targetId: string) => {
+      const api = typeof window === 'undefined' ? undefined : window.screenerWindow;
+      if (!api || targetId === windowId) return;
+      if (!liveWindows.some((win) => win.id === targetId)) return;
+      // The target renders the workspace document at once; write it before the move.
+      const found = ownedSourceTab(tabId);
+      if (!found) return;
+      const { base, owned } = found;
+      const kept = keepLastTab(owned, base);
+      const next = moveTabOwner(kept.next, tabId, targetId);
+      writeTabsNow(next);
+      setTabs(next);
+      writeActiveTabNow(targetId, tabId);
+      setActiveTabId(kept.activeId || nextActiveTabId(owned, tabId, activeTabIdRef.current));
+      clearStrategyRuns(tabId);
+      api.focusWindow(targetId);
+      if (owned.length === 1 && windowId !== MAIN_WINDOW_ID) api.closeWindow();
+    },
+    [keepLastTab, liveWindows, ownedSourceTab, setActiveTabId, setTabs, windowId],
+  );
+
+  /** Write a copy of `source` into `targetId` and make it that window's active tab. */
+  const copyTabIntoWindow = useCallback(
+    (source: WorkspaceTab, targetId: string): WorkspaceTab => {
+      const copy: WorkspaceTab = { ...source, id: newTabId() };
+      copyWorkspaceDocument(source.id, copy.id);
+      const next = addOwnedTab(tabsRef.current, copy, targetId);
+      writeTabsNow(next);
+      setTabs(next);
+      writeActiveTabNow(targetId, copy.id);
+      return copy;
+    },
+    [setTabs],
+  );
+
+  const moveTabToNewWindow = useCallback(
+    async (tabId: string) => {
+      const api = typeof window === 'undefined' ? undefined : window.screenerWindow;
+      if (!api) return;
+      const source = ownedSourceTab(tabId)?.tab;
+      if (!source) return;
+      const id = await api.reserveWindow();
+      if (!id) {
+        toast.error('Window limit reached');
+        return;
+      }
+      // Open a copy first and close the source only after the new window reports
+      // its workspace painted: destroying the source workspace while the new
+      // chart creates its GL context stalls the source renderer in Vela's native
+      // teardown. The copy gets a new tab id, so the two windows never share a
+      // workspace document.
+      const copy = copyTabIntoWindow(source, id);
+      const finish = () => {
+        const target = aiTargetRef.current;
+        if (target?.workspaceTabId === tabId) {
+          const nextTarget = { ...target, workspaceTabId: copy.id };
+          aiTargetRef.current = nextTarget;
+          setAiTarget(nextTarget);
+        }
+        // Decide on the tabs as they are now: the user may have opened or closed
+        // workspaces while the new window was loading.
+        const ownedNow = ownedTabsOf(tabsRef.current, windowId);
+        if (!ownedNow.some((tab) => tab.id === tabId)) return;
+        // The proven close path: the X button and a moved tab go through the
+        // same handler, so the workspace teardown is identical.
+        if (ownedNow.length > 1) {
+          closeTabRef.current(tabId);
+          return;
+        }
+        clearStrategyRuns(tabId);
+        setTabs((prev) => {
+          const kept = keepLastTab(ownedNow, prev);
+          const next = kept.next.filter((tab) => tab.id !== tabId);
+          if (tabId === activeTabIdRef.current) {
+            setActiveTabId(
+              kept.activeId || nextActiveTabId(ownedNow, tabId, activeTabIdRef.current),
+            );
+          }
+          return next;
+        });
+        if (windowId !== MAIN_WINDOW_ID) api.closeWindow();
+      };
+      // A window whose chart never paints must not keep the source tab forever;
+      // a target that failed to open keeps it too.
+      const timer = window.setTimeout(() => {
+        pendingMovesRef.current.delete(id);
+        if (!liveWindowsRef.current.some((win) => win.id === id)) return;
+        flushSync(finish);
+      }, MOVE_READY_TIMEOUT_MS);
+      pendingMovesRef.current.set(id, { timer, finish });
+      api.openWindow(id);
+    },
+    [copyTabIntoWindow, keepLastTab, ownedSourceTab, setActiveTabId, setAiTarget, setTabs, windowId],
+  );
+
+  const duplicateTabToNewWindow = useCallback(
+    async (tabId: string) => {
+      const api = typeof window === 'undefined' ? undefined : window.screenerWindow;
+      if (!api) {
+        toast.info('Windows are available in the desktop app');
+        return;
+      }
+      const found = ownedSourceTab(tabId);
+      if (!found) return;
+      const id = await api.reserveWindow();
+      if (!id) {
+        toast.error('Window limit reached');
+        return;
+      }
+      copyTabIntoWindow(found.tab, id);
+      api.openWindow(id);
+    },
+    [copyTabIntoWindow, ownedSourceTab, windowId],
+  );
+
+  /** A copy of a tab's workspace opens in another live window; the source tab stays. */
+  const duplicateTabToWindow = useCallback(
+    (tabId: string, targetId: string) => {
+      const api = typeof window === 'undefined' ? undefined : window.screenerWindow;
+      if (!api || targetId === windowId) return;
+      if (!liveWindows.some((win) => win.id === targetId)) return;
+      const found = ownedSourceTab(tabId);
+      if (!found) return;
+      copyTabIntoWindow(found.tab, targetId);
+      api.focusWindow(targetId);
+    },
+    [copyTabIntoWindow, liveWindows, ownedSourceTab, windowId],
   );
 
   const runScan = useCallback(
@@ -1457,11 +1801,11 @@ export default function App() {
             }
           : {}),
       };
-      setTabs((prev) => [...prev, tab]);
+      setTabs((prev) => addOwnedTab(prev, tab, windowId));
       setActiveTabId(tab.id);
       closeLayouts();
     },
-    [activeFavorites.id, closeLayouts, setActiveTabId, setTabs],
+    [activeFavorites.id, closeLayouts, setActiveTabId, setTabs, windowId],
   );
 
   const duplicateLayoutItem = useCallback(
@@ -2164,12 +2508,23 @@ export default function App() {
     const openAlert = (event: AlertEvent) => {
       const target = resolveAlertChart(event, tabs, alertRules());
       if (!target) return;
-      if (target.kind === 'tab') setActiveTabId(target.tabId);
-      else addTab(target.symbol, target.timeframe);
+      if (target.kind === 'tab') {
+        const tab = tabs.find((item) => item.id === target.tabId);
+        const owner = tab ? tabOwner(tab) : MAIN_WINDOW_ID;
+        if (owner === windowId) {
+          setActiveTabId(target.tabId);
+        } else {
+          // The chart lives in another window: activate the tab there and focus it.
+          writeActiveTabNow(owner, target.tabId);
+          window.screenerWindow?.focusWindow(owner);
+        }
+      } else {
+        addTab(target.symbol, target.timeframe);
+      }
     };
     setAlertOpenHandler(openAlert);
     return () => setAlertOpenHandler(null);
-  }, [addTab, setActiveTabId, tabs]);
+  }, [addTab, setActiveTabId, tabs, windowId]);
 
   const newScript = useCallback(
     (input: {
@@ -2264,8 +2619,11 @@ export default function App() {
       // active workspace, matching what get_chart_context reports.
       const drawingHandle = () => {
         const target = aiTargetRef.current;
-        const handle = target ? handlesRef.current.get(target.workspaceTabId) : null;
-        return handle ?? activeWorkspace();
+        if (!target) return activeWorkspace();
+        // A target owned by another window must not fall back to this chart.
+        const tab = tabsRef.current.find((item) => item.id === target.workspaceTabId);
+        if (!tab || tabOwner(tab) !== windowId) return null;
+        return handlesRef.current.get(target.workspaceTabId) ?? null;
       };
       return createAppTools({
         target: () => ensureAiTarget(),
@@ -2340,6 +2698,7 @@ export default function App() {
       newScript,
       scriptForTarget,
       updateTargetScript,
+      windowId,
     ],
   );
 
@@ -2398,7 +2757,7 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       <AppHeader
-        tabs={tabs}
+        tabs={ownedTabs}
         activeId={activeTab?.id ?? ''}
         rows={rows}
         venues={selectedVenues}
@@ -2409,10 +2768,17 @@ export default function App() {
         onClose={closeTab}
         onMove={moveTab}
         onAdd={addTab}
-        onRefresh={() => void refresh()}
+        onReloadData={reloadData}
         onOpenSettings={openScreenerSettings}
         aiOpen={aiOpen}
         aiWidth={aiSidebarWidth}
+        windows={liveWindows}
+        windowId={windowId}
+        onMoveToNewWindow={moveTabToNewWindow}
+        onDuplicateToNewWindow={duplicateTabToNewWindow}
+        onDuplicateToWindow={duplicateTabToWindow}
+        onMoveToWindow={moveTabToWindow}
+        onFocusWindow={(id) => window.screenerWindow?.focusWindow(id)}
       />
 
       <main className="flex min-h-0 flex-1 overflow-hidden">
@@ -2446,12 +2812,12 @@ export default function App() {
           />
         ) : null}
         <section className="relative min-w-0 flex-1 overflow-hidden bg-background">
-          {tabs.length === 0 ? (
+          {ownedTabs.length === 0 ? (
             <div className="flex h-full items-center justify-center text-[12px] text-muted-foreground">
               Create a workspace to start.
             </div>
           ) : null}
-          {tabs
+          {ownedTabs
             .filter((tab) => visitedTabs.has(tab.id) || tab.id === activeTabId)
             .map((tab) => (
               <div
@@ -2467,7 +2833,13 @@ export default function App() {
                   theme={theme}
                   maxWebglCells={Math.max(
                     1,
-                    Math.floor(8 / Math.max(1, visitedTabs.size)),
+                    Math.floor(
+                      8 /
+                        Math.max(
+                          1,
+                          ownedTabs.filter((item) => visitedTabs.has(item.id)).length,
+                        ),
+                    ),
                   )}
                   savedScripts={library.items}
                   layoutSeed={
@@ -2529,7 +2901,8 @@ export default function App() {
                 error={error}
                 onSelect={selectSymbol}
                 onOpenTab={addTab}
-                onCloseTab={closeTabBySymbol}
+                onOpenWindow={openSymbolInNewWindow}
+                canOpenWindow={Boolean(window.screenerWindow)}
               />
             ),
             pine: (
