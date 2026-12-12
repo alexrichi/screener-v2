@@ -4,7 +4,7 @@ The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
 ## 0.5.0 - 2026-12-13
-Commit: pending
+Commit: 7d84ddb
 
 - Every venue REST transport now runs on the siebly SDKs (`binance`,
   `okx-api`, `bybit-api`, `bitget-api`, `coinbase-api`,
