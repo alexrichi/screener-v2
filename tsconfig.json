@@ -32,5 +32,5 @@
     "noFallthroughCasesInSwitch": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["src", "sidecar", "test", "vite.config.ts", "vitest.config.ts"]
+  "include": ["src", "sidecar", "test", "vite.config.ts", "vitest.config.ts", "core"]
 }

@@ -78,9 +78,8 @@ A change is not done until these checks pass together:
 - `npm run build` — the app and worker bundle build.
 
 When `../pine-editor` or `../pine-engine` changes, also run that package's
-`npm run typecheck` and `npm test`. The same applies to `../screener`
-(`@screener/core`): run its `npm run typecheck` and `npm test` whenever the
-headless core changes.
+`npm run typecheck` and `npm test`. The `core/` module is covered by the root
+`npm run typecheck` and `npm test`, so no separate run is needed.
 
 There is no `npm run lint` script yet. Do not claim one exists. If you add ESLint,
 add the script and include it in this gate.
@@ -227,6 +226,15 @@ sidecar/
     service.ts                    peer resolution, chart-venue clip, step grouping,
                                   10 Hz combined ladder and trade fan-out
   screener.ts                     re-export shim of ScreenerService
+core/                             @screener/core module, linked with `file:core`
+  src/index.ts                    browser-safe entry: market types, instrument, catalog,
+                                  rate limit, symbols, timeframe, app wire types
+  src/node.ts                     Node entry: venue adapters, SDK transport, streams,
+                                  VenueHub and ScreenerService
+  src/venues/                     Binance, Binance Spot, OKX, Bybit, Bitget,
+                                  Hyperliquid, Coinbase and the fake adapter
+  src/streams/                    shared kline stream runtime
+  test/                           module tests (Vitest picks them up)
 electron/
   main.cjs                        desktop shell: sidecar child, one static server,
                                   window map with windows.json restore, per-sender
@@ -239,10 +247,10 @@ test/market.test.ts               pure logic tests
 test/venues.test.ts               instrument, adapter and rate-limit tests
 ```
 
-### The headless core package
+### The headless core module
 
-`../screener` is `@screener/core` (MIT, local `file:` dependency). It owns the
-browser-safe venue model and the headless market-data engine; this repo keeps
+`core/` is `@screener/core` (MIT, `private`, linked with `file:core`). It owns
+the browser-safe venue model and the headless market-data engine; the root keeps
 the UI, Electron and transport.
 
 - Root entry (`@screener/core`): market types, instrument identity, venue
@@ -255,12 +263,17 @@ the UI, Electron and transport.
   app imports besides the root.
 - The app's `src/venues/*.ts`, `src/venues/streams/*`, `src/lib/binance.ts`,
   `src/lib/symbols.ts`, `src/lib/timeframe.ts`, `src/lib/screenerMetrics.ts`,
-  `src/types.ts` and `sidecar/{hub,screener}.ts` are re-export shims. Edit the
-  package, not the shim. `sidecar/core.ts` still composes the process services
+  `src/types.ts` and `sidecar/{hub,screener}.ts` are re-export shims. Edit
+  `core/`, not the shim. `sidecar/core.ts` still composes the process services
   that have not moved (`AlertService`, order flow, icons, LuxAlgo).
-- The package has its own `npm run typecheck` and `npm test`; run both after a
-  change there (see _The gate_). Its `test/binance.test.ts` mocks the SDK from
-  the package's own `node_modules`, so keep SDK tests beside the package.
+- The root `tsconfig` includes `core`, and Vitest picks up `core/test`, so the
+  gate covers the module. `test/core.test.ts` keeps the browser entry free of
+  venue transports; the root config's DOM libs are wider than the module's old
+  standalone config, so that text check is the remaining guard.
+- Bump `core/package.json` version and run `npm install` together: the lockfile
+  records the linked package version, and a stale lock fails `npm ci`.
+- `core/test/binance.test.ts` mocks `binance` from the root `node_modules`;
+  keep SDK tests beside the module.
 
 ### State and data flow
 
