@@ -17,7 +17,7 @@ import type {
 import type { Instrument, Unsubscribe, VenueBar, VenueTicker } from '../src/venues/types';
 import { defaultMinVolume, VENUE_IDS } from '../src/venues/catalog';
 import type { VenueHub } from './hub';
-import type { BarsStream } from './stream';
+import type { BarsStream } from '../src/venues/streams';
 
 const TICKER_INTERVAL_MS = 5_000;
 const TICKER_TIMEOUT_MS = 30_000;

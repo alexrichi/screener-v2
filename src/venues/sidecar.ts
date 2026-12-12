@@ -1,4 +1,4 @@
-import { BINANCE_RATE_LIMIT } from './binance';
+import { BINANCE_RATE_LIMIT } from './binanceLimits';
 import { VenueRateLimitError } from './rateLimit';
 import type {
   Instrument,

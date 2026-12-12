@@ -8,6 +8,12 @@ import {
 } from '../lib/binance';
 import { makeInstrument } from './instrument';
 import { RateLimiter, VenueRateLimitError } from './rateLimit';
+import {
+  BinanceKlineStream,
+  SPOT_WS_URL,
+  type BarsStream,
+  type KlineFetcher,
+} from './streams';
 import type {
   Instrument,
   RateLimitPolicy,
@@ -47,6 +53,10 @@ export class BinanceSpotVenueAdapter implements VenueAdapter {
 
   private readonly limiter = new RateLimiter(BINANCE_SPOT_RATE_LIMIT);
   private instrumentsPromise: Promise<Instrument[]> | null = null;
+
+  createStream(fetchLatest: KlineFetcher): BarsStream {
+    return new BinanceKlineStream(fetchLatest, SPOT_WS_URL);
+  }
 
   private async request<T>(
     cost: number,

@@ -1,21 +1,14 @@
 import http from 'node:http';
 import { URL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
-import { BinanceVenueAdapter } from '../src/venues/binance';
-import { BinanceSpotVenueAdapter } from '../src/venues/binanceSpot';
-import { BitgetVenueAdapter } from '../src/venues/bitget';
-import { BybitVenueAdapter } from '../src/venues/bybit';
-import { CoinbaseVenueAdapter } from '../src/venues/coinbase';
-import { HyperliquidVenueAdapter } from '../src/venues/hyperliquid';
-import { OkxVenueAdapter } from '../src/venues/okx';
 import { VenueRateLimitError } from '../src/venues/rateLimit';
 import type { Instrument, Unsubscribe } from '../src/venues/types';
 import type { ScreenerConfig, VenueId } from '../src/types';
 import type { OrderFlowFrame } from '../src/lib/orderflow';
 import { handleAi } from './ai';
-import { AlertService } from './alerts';
+import { createScreenerCore } from './core';
+import type { VenueHub } from './hub';
 import { formatTelegramAlert, handleTelegram, sendTelegram } from './telegram';
-import { VenueHub } from './hub';
 import { resolveIcon } from './icons';
 import { librarySource } from './luxalgo';
 import {
@@ -28,101 +21,31 @@ import {
   type OrderFlowFeed,
 } from './orderflow/feeds';
 import { OrderFlowService } from './orderflow/service';
-import { BinanceKlineStream, PollingBarsStream, SPOT_WS_URL } from './stream';
-import type { BarsStream } from './stream';
-import { VenueKlineStream } from './ws';
-import {
-  BITGET_STREAM,
-  BYBIT_STREAM,
-  HYPERLIQUID_STREAM,
-  OKX_STREAM,
-} from './venueStreams';
-import { ScreenerService } from './screener';
 import { VENUE_IDS } from '../src/venues/catalog';
-
-const hubs = new Map<string, VenueHub>([
-  ['binance', new VenueHub(new BinanceVenueAdapter())],
-  ['binance_spot', new VenueHub(new BinanceSpotVenueAdapter())],
-  ['okx', new VenueHub(new OkxVenueAdapter())],
-  ['bybit', new VenueHub(new BybitVenueAdapter())],
-  ['bitget', new VenueHub(new BitgetVenueAdapter())],
-  ['hyperliquid', new VenueHub(new HyperliquidVenueAdapter())],
-  ['coinbase', new VenueHub(new CoinbaseVenueAdapter())],
-]);
-
-const barsFor = (venue: string) => (instrument: Instrument, timeframe: string) =>
-  hubs.get(venue)!.getBars(instrument, timeframe, 2, { includeForming: true });
-
-const streams = new Map<string, BarsStream>([
-  // Spot and USDⓈ-M are separate services: their kline sockets, limits and
-  // failures stay apart.
-  ['binance', new BinanceKlineStream(barsFor('binance'))],
-  [
-    'binance_spot',
-    new BinanceKlineStream(barsFor('binance_spot'), SPOT_WS_URL),
-  ],
-  [
-    'okx',
-    new VenueKlineStream(OKX_STREAM, (instrument, timeframe) =>
-      hubs.get('okx')!.getBars(instrument, timeframe, 2, { includeForming: true }),
-    ),
-  ],
-  [
-    'bybit',
-    new VenueKlineStream(BYBIT_STREAM, (instrument, timeframe) =>
-      hubs.get('bybit')!.getBars(instrument, timeframe, 2, { includeForming: true }),
-    ),
-  ],
-  [
-    'bitget',
-    new VenueKlineStream(BITGET_STREAM, (instrument, timeframe) =>
-      hubs.get('bitget')!.getBars(instrument, timeframe, 2, { includeForming: true }),
-    ),
-  ],
-  [
-    'hyperliquid',
-    new VenueKlineStream(HYPERLIQUID_STREAM, (instrument, timeframe) =>
-      hubs.get('hyperliquid')!.getBars(instrument, timeframe, 2, { includeForming: true }),
-    ),
-  ],
-  [
-    'coinbase',
-    new PollingBarsStream((instrument, timeframe) =>
-      hubs.get('coinbase')!.getBars(instrument, timeframe, 2, { includeForming: true }),
-    ),
-  ],
-]);
 
 const host = process.env.SIDECAR_HOST ?? '127.0.0.1';
 const port = Number(process.env.SIDECAR_PORT ?? 8787);
 
 const envMinVolume = process.env.SCREENER_MIN_VOLUME;
 
-const screener = new ScreenerService({
-  hubs,
-  streams,
-  config: {
-    timeframe: process.env.SCREENER_TIMEFRAME ?? '15',
-    rvolDays: Number(process.env.SCREENER_RVOL_DAYS ?? 7),
-    rsiPeriod: Number(process.env.SCREENER_RSI_PERIOD ?? 14),
-    // A process-wide default still seeds every venue when the operator sets it;
-    // otherwise each venue keeps its own catalog default.
-    ...(envMinVolume !== undefined
-      ? {
-          minVolumeByVenue: Object.fromEntries(
-            VENUE_IDS.map((venue) => [venue, Number(envMinVolume)]),
-          ),
-        }
-      : {}),
-  },
-});
+const screenerConfig: ScreenerConfig = {
+  timeframe: process.env.SCREENER_TIMEFRAME ?? '15',
+  rvolDays: Number(process.env.SCREENER_RVOL_DAYS ?? 7),
+  rsiPeriod: Number(process.env.SCREENER_RSI_PERIOD ?? 14),
+  // A process-wide default still seeds every venue when the operator sets it;
+  // otherwise each venue keeps its own catalog default.
+  ...(envMinVolume !== undefined
+    ? {
+        minVolumeByVenue: Object.fromEntries(
+          VENUE_IDS.map((venue) => [venue, Number(envMinVolume)]),
+        ),
+      }
+    : {}),
+};
 
-// Alert rules and their event log are owned by the process, not by a renderer
-// connection: jobs keep running between sockets and survive a sidecar restart.
-const alerts = new AlertService({
-  hubs,
-  streams,
-  telegram: (event, rule) => {
+const { hubs, streams, screener, alerts } = createScreenerCore({
+  screenerConfig,
+  onTelegram: (event, rule) => {
     void sendTelegram(formatTelegramAlert(event, rule)).catch((error) => {
       console.warn('[telegram]', error instanceof Error ? error.message : error);
     });

@@ -19,7 +19,7 @@ import type {
 } from '../src/types';
 import type { Instrument, VenueBar } from '../src/venues/types';
 import type { VenueHub } from './hub';
-import type { BarsStream } from './stream';
+import type { BarsStream } from '../src/venues/streams';
 
 /** Enough history for typical `ta.*` warm-up while keeping a run cheap. */
 const ALERT_BARS = 1_500;

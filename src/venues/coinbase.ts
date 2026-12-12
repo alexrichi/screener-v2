@@ -1,6 +1,7 @@
 import { canonicalTimeframe, timeframeMs } from '../lib/timeframe';
 import { makeInstrument } from './instrument';
 import { RateLimiter, VenueRateLimitError } from './rateLimit';
+import { PollingBarsStream, type BarsStream, type KlineFetcher } from './streams';
 import type {
   Instrument,
   RateLimitPolicy,
@@ -81,6 +82,11 @@ export class CoinbaseVenueAdapter implements VenueAdapter {
 
   private readonly limiter = new RateLimiter(COINBASE_RATE_LIMIT);
   private instrumentsPromise: Promise<Instrument[]> | null = null;
+
+  // Coinbase has no candle socket; the same stream contract is polling.
+  createStream(fetchLatest: KlineFetcher): BarsStream {
+    return new PollingBarsStream(fetchLatest);
+  }
 
   private async request<T>(
     bucket: string,

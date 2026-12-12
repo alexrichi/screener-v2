@@ -1,4 +1,5 @@
 import { makeInstrument } from './instrument';
+import { PollingBarsStream, type BarsStream, type KlineFetcher } from './streams';
 import type {
   Instrument,
   VenueAdapter,
@@ -58,6 +59,10 @@ export class FakeVenueAdapter implements VenueAdapter {
     maxConcurrent: 2,
     buckets: [{ id: 'requests', type: 'requests' as const, limit: 20, windowMs: 1000 }],
   };
+
+  createStream(fetchLatest: KlineFetcher): BarsStream {
+    return new PollingBarsStream(fetchLatest);
+  }
 
   async listInstruments(): Promise<Instrument[]> {
     return INSTRUMENTS;

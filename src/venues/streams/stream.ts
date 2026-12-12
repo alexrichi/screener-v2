@@ -1,6 +1,6 @@
 import { WebSocket } from 'ws';
-import { binanceInterval } from '../src/lib/binance';
-import type { Instrument, Unsubscribe, VenueBar } from '../src/venues/types';
+import { binanceInterval } from '../../lib/binance';
+import type { Instrument, Unsubscribe, VenueBar } from '../types';
 
 /**
  * Binance USDⓈ-M market streams. Since the April 2026 `/public` / `/market` /

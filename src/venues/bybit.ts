@@ -2,6 +2,12 @@ import { RestClientV5 } from 'bybit-api';
 import { canonicalTimeframe, timeframeMs } from '../lib/timeframe';
 import { makeInstrument } from './instrument';
 import { RateLimiter, VenueRateLimitError } from './rateLimit';
+import {
+  VenueKlineStream,
+  type BarsStream,
+  type KlineFetcher,
+  type WsSpec,
+} from './streams';
 import type {
   Instrument,
   RateLimitPolicy,
@@ -54,6 +60,45 @@ function toBar(row: BybitKline, timeframe: string): VenueBar {
   };
 }
 
+const BYBIT_STREAM: WsSpec = {
+  label: 'bybit',
+  url: 'wss://stream.bybit.com/v5/public/linear',
+  batchSize: 100,
+  token(instrument: Instrument, timeframe: string): string {
+    return `kline.${bybitInterval(timeframe)}.${instrument.nativeId}`;
+  },
+  subscribe: (tokens) => ({ op: 'subscribe', args: tokens }),
+  unsubscribe: (tokens) => ({ op: 'unsubscribe', args: tokens }),
+  parse(raw) {
+    const message = JSON.parse(raw) as {
+      topic?: string;
+      data?: Array<{
+        start: number;
+        open: string;
+        high: string;
+        low: string;
+        close: string;
+        volume: string;
+      }>;
+    };
+    if (!message.topic || !Array.isArray(message.data)) return [];
+    const row = message.data[message.data.length - 1];
+    if (!row) return [];
+    return [
+      {
+        token: message.topic,
+        openTime: Number(row.start),
+        open: Number(row.open),
+        high: Number(row.high),
+        low: Number(row.low),
+        close: Number(row.close),
+        volume: Number(row.volume),
+      },
+    ];
+  },
+  ping: { everyMs: 20_000, message: { op: 'ping' } },
+};
+
 /** Bybit USDT-margined perpetual adapter on the siebly V5 SDK. */
 export class BybitVenueAdapter implements VenueAdapter {
   readonly id = 'bybit';
@@ -69,6 +114,10 @@ export class BybitVenueAdapter implements VenueAdapter {
   private readonly client = new RestClientV5();
   private readonly limiter = new RateLimiter(BYBIT_RATE_LIMIT);
   private instrumentsPromise: Promise<Instrument[]> | null = null;
+
+  createStream(fetchLatest: KlineFetcher): BarsStream {
+    return new VenueKlineStream(BYBIT_STREAM, fetchLatest);
+  }
 
   private async request<T>(
     bucket: string,
