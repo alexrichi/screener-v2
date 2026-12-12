@@ -30,6 +30,7 @@
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
     "@luxalgo/vela": "^0.11.2",
+    "@siebly/hyperliquid-api": "^1.0.5",
     "ai": "^7.0.162",
     "bitget-api": "^3.3.0",
     "bybit-api": "^4.9.0",

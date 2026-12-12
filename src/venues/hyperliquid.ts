@@ -1,3 +1,4 @@
+import { RestClient } from '@siebly/hyperliquid-api';
 import { canonicalTimeframe, timeframeMs } from '../lib/timeframe';
 import { makeInstrument } from './instrument';
 import { RateLimiter, VenueRateLimitError } from './rateLimit';
@@ -17,7 +18,7 @@ import type {
   VenueTicker,
 } from './types';
 
-const INFO_URL = 'https://api.hyperliquid.xyz/info';
+const REQUEST_TIMEOUT_MS = 20_000;
 
 /** Hyperliquid info endpoint: 1200 request weight / minute per IP. */
 export const HYPERLIQUID_RATE_LIMIT: RateLimitPolicy = {
@@ -88,8 +89,57 @@ function number(value: string | number | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function isRateLimit(status: number, body: string): boolean {
-  return status === 429 || body.includes('rate limit');
+export function hyperliquidInstrument(row: HlUniverseEntry): Instrument {
+  return makeInstrument({
+    venue: 'hyperliquid',
+    nativeId: row.name,
+    base: row.name,
+    quote: 'USD',
+    kind: 'perp',
+    velaSymbol: `HYPERLIQUID:${row.name}`,
+    pricePrecision: 6,
+  });
+}
+
+export function hyperliquidTicker(
+  instrument: Instrument,
+  ctx: HlAssetCtx | undefined,
+): VenueTicker | null {
+  if (!ctx) return null;
+  const last = number(ctx.markPx) ?? number(ctx.oraclePx);
+  const prev = number(ctx.prevDayPx);
+  return {
+    instrument,
+    last,
+    change24h: last != null && prev ? ((last - prev) / prev) * 100 : null,
+    quoteVolume: number(ctx.dayNtlVlm),
+    funding: number(ctx.funding),
+    nextFunding: null,
+  };
+}
+
+export function hyperliquidBar(row: HlCandle): VenueBar {
+  return {
+    openTime: Number(row.t),
+    closeTime: Number(row.T),
+    open: Number(row.o),
+    high: Number(row.h),
+    low: Number(row.l),
+    close: Number(row.c),
+    volume: Number(row.v),
+  };
+}
+
+/** The siebly client throws `HyperliquidApiError` with `status` and `exchangeCode`. */
+function isRateLimit(error: unknown): boolean {
+  if (error instanceof VenueRateLimitError) return true;
+  const status =
+    typeof error === 'object' && error !== null
+      ? (error as { status?: unknown }).status
+      : undefined;
+  if (status === 429) return true;
+  const message = error instanceof Error ? error.message : String(error);
+  return /rate limit|too many requests/i.test(message);
 }
 
 function hlToken(token: string): { interval: string; coin: string } {
@@ -161,6 +211,8 @@ export class HyperliquidVenueAdapter implements VenueAdapter {
   };
   readonly rateLimit = HYPERLIQUID_RATE_LIMIT;
 
+  // Public info only; no credentials.
+  private readonly client = new RestClient({}, { timeout: REQUEST_TIMEOUT_MS });
   private readonly limiter = new RateLimiter(HYPERLIQUID_RATE_LIMIT);
   private instrumentsPromise: Promise<Instrument[]> | null = null;
 
@@ -168,38 +220,25 @@ export class HyperliquidVenueAdapter implements VenueAdapter {
     return new VenueKlineStream(HYPERLIQUID_STREAM, fetchLatest);
   }
 
-  private async request<T>(
+  /** The SDK is the transport; the adapter's limiter stays the scheduler. */
+  private async info<T>(
     type: HlInfoType,
-    body: unknown,
+    fn: () => Promise<T>,
     signal?: AbortSignal,
     priority?: RequestPriority,
   ): Promise<T> {
     try {
       return await this.limiter.run(
         { bucket: 'weight', cost: hyperliquidWeight(type), signal, priority },
-        async () => {
-          const response = await fetch(INFO_URL, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(body),
-            signal,
-          });
-          const text = await response.text();
-          if (!response.ok) {
-            if (isRateLimit(response.status, text)) {
-              throw new VenueRateLimitError(`Hyperliquid ${response.status}`, {
-                banned: false,
-                retryAfterMs: 60_000,
-              });
-            }
-            throw new Error(`Hyperliquid ${response.status}: ${text.slice(0, 200)}`);
-          }
-          return JSON.parse(text) as T;
-        },
+        fn,
       );
     } catch (error) {
-      if (error instanceof VenueRateLimitError) {
-        this.limiter.pauseFor(error.options.retryAfterMs);
+      if (isRateLimit(error)) {
+        this.limiter.pauseFor(60_000);
+        throw new VenueRateLimitError('Hyperliquid rate limit', {
+          banned: false,
+          retryAfterMs: 60_000,
+        });
       }
       throw error;
     }
@@ -207,25 +246,15 @@ export class HyperliquidVenueAdapter implements VenueAdapter {
 
   async listInstruments(signal?: AbortSignal): Promise<Instrument[]> {
     if (!this.instrumentsPromise) {
-      this.instrumentsPromise = this.request<{ universe: HlUniverseEntry[] }>(
+      this.instrumentsPromise = this.info<{ universe: HlUniverseEntry[] }>(
         'meta',
-        { type: 'meta' },
+        () => this.client.getPerpMetadata(),
         signal,
       )
         .then((meta) =>
           (meta.universe ?? [])
             .filter((row) => row.name && !row.isDelisted)
-            .map((row) =>
-              makeInstrument({
-                venue: 'hyperliquid',
-                nativeId: row.name,
-                base: row.name,
-                quote: 'USD',
-                kind: 'perp',
-                velaSymbol: `HYPERLIQUID:${row.name}`,
-                pricePrecision: 6,
-              }),
-            ),
+            .map(hyperliquidInstrument),
         )
         .catch((error) => {
           this.instrumentsPromise = null;
@@ -238,9 +267,9 @@ export class HyperliquidVenueAdapter implements VenueAdapter {
   async fetchTickers(signal?: AbortSignal): Promise<VenueTicker[]> {
     const [instruments, data] = await Promise.all([
       this.listInstruments(signal),
-      this.request<[{ universe?: HlUniverseEntry[] }, HlAssetCtx[]]>(
+      this.info<[{ universe?: HlUniverseEntry[] }, HlAssetCtx[]]>(
         'metaAndAssetCtxs',
-        { type: 'metaAndAssetCtxs' },
+        () => this.client.getPerpAssetContexts(),
         signal,
       ),
     ]);
@@ -249,20 +278,8 @@ export class HyperliquidVenueAdapter implements VenueAdapter {
       (data[0]?.universe ?? []).map((row, index) => [row.name, contexts[index]]),
     );
     return instruments.flatMap((instrument) => {
-      const ctx = byName.get(instrument.nativeId);
-      if (!ctx) return [];
-      const last = number(ctx.markPx) ?? number(ctx.oraclePx);
-      const prev = number(ctx.prevDayPx);
-      return [
-        {
-          instrument,
-          last,
-          change24h: last != null && prev ? ((last - prev) / prev) * 100 : null,
-          quoteVolume: number(ctx.dayNtlVlm),
-          funding: number(ctx.funding),
-          nextFunding: null,
-        },
-      ];
+      const ticker = hyperliquidTicker(instrument, byName.get(instrument.nativeId));
+      return ticker ? [ticker] : [];
     });
   }
 
@@ -277,17 +294,20 @@ export class HyperliquidVenueAdapter implements VenueAdapter {
     const wanted = Math.max(1, Math.min(5000, Math.floor(bars)));
     const end = opts.to ?? Date.now();
     const start = opts.from ?? end - (wanted + 2) * timeframeMs(timeframe);
-    const candles = await this.request<HlCandle[]>(
+    // `submitRawInfoRequest` avoids the SDK's `getCandles` metadata preload:
+    // every candle call stays one `/info` request, as the weight model expects.
+    const candles = await this.info<HlCandle[]>(
       'candleSnapshot',
-      {
-        type: 'candleSnapshot',
-        req: {
-          coin: instrument.nativeId,
-          interval,
-          startTime: Math.floor(start),
-          endTime: Math.floor(end),
-        },
-      },
+      () =>
+        this.client.submitRawInfoRequest<HlCandle[]>({
+          type: 'candleSnapshot',
+          req: {
+            coin: instrument.nativeId,
+            interval,
+            startTime: Math.floor(start),
+            endTime: Math.floor(end),
+          },
+        }),
       signal,
       opts.priority,
     );
@@ -298,15 +318,7 @@ export class HyperliquidVenueAdapter implements VenueAdapter {
     const now = Date.now();
     const confirmedOnly = opts.includeForming !== true;
     return candles
-      .map((row) => ({
-        openTime: Number(row.t),
-        closeTime: Number(row.T),
-        open: Number(row.o),
-        high: Number(row.h),
-        low: Number(row.l),
-        close: Number(row.c),
-        volume: Number(row.v),
-      }))
+      .map(hyperliquidBar)
       .filter(
         (bar) =>
           (!confirmedOnly || bar.closeTime <= now) &&
