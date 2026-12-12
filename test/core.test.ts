@@ -11,7 +11,7 @@ const require = createRequire(import.meta.url);
 const nodeEntry = pathToFileURL(require.resolve('@screener/core/node'));
 const coreDir = new URL('.', nodeEntry);
 
-/** A file of the external @screener/core package, resolved through its entry. */
+/** A file of the `@screener/core` module, resolved through its entry. */
 function coreSource(path: string): string {
   return readFileSync(new URL(path, coreDir), 'utf8');
 }

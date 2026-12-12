@@ -1,0 +1,33 @@
+{
+  "name": "@screener/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Headless multi-venue screener core: instruments, rate limits, venue adapters, streams and the screener service.",
+  "license": "MIT",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./node": "./src/node.ts",
+    "./metrics": "./src/screenerMetrics.ts",
+    "./streams": "./src/streams/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@siebly/hyperliquid-api": "^1.0.5",
+    "binance": "^3.7.0",
+    "bitget-api": "^3.3.0",
+    "bybit-api": "^4.9.0",
+    "coinbase-api": "^1.4.0",
+    "okx-api": "^3.2.11",
+    "ws": "^8.22.1"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}
