@@ -530,6 +530,14 @@ chart. Keep the picker enabled: the default is `'1'`. Layout changes come from
 Vela's own chart control; the host listens to `layout:changed` and writes the
 active layout back to the tab. Do not add a second selector to the app header.
 
+The app registers six asymmetric presets in `src/lib/velaWorkspaceLayouts.ts`
+(big left/right with 2–3 small cells, big top/bottom with 2 small cells). The
+large cell is half the workspace on its axis and always holds `c1`, so a
+single-chart workspace keeps its chart in the main slot. `lib/velaLayoutPresetIcons.ts`
+draws them as icon tiles in place of Vela's text rows: the native rows stay in
+the DOM, hidden, and keep Vela's own click path, so the grid and SYNC switches
+are untouched. `layoutLabel` maps their ids to the `BL2`/`BT3` badges.
+
 **Named layouts use Vela's state document.** `captureLayout` calls
 `ws.getState()`; `applyLayout` gates the document through `sanitizeState` and
 calls `ws.applyState()`. The applied `screener-pine` is external and absent from

@@ -1,4 +1,6 @@
 import './migrate';
+import './lib/velaWorkspaceLayouts';
+import './lib/velaLayoutPresetIcons';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import { BUILD_VERSION } from './lib/buildVersion';
