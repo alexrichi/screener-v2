@@ -4,7 +4,7 @@ The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
 ## 0.5.1 - 2026-12-13
-Commit: pending
+Commit: 20b8227
 
 - Every venue REST transport now runs on the siebly SDKs (`binance`,
   `okx-api`, `bybit-api`, `bitget-api`, `coinbase-api`,
@@ -19,7 +19,7 @@ Commit: pending
   (`@screener/core`, linked with `file:core`): browser-safe types and helpers,
   Node-only adapters, streams, hub and screener service. The app keeps the UI,
   Electron shell and transport through re-export shims.
-- The desktop shell runs up to four windows over one shared tab list. A tab's
+- The desktop shell runs up to ten windows over one shared tab list. A tab's
   context menu opens it in a new window or moves it to one, the screener row
   menu opens a symbol in a new window, and the Window menu moves and focuses
   the active workspace. Each window keeps its own active tab, title and bounds;
