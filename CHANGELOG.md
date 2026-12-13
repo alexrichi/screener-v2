@@ -3,6 +3,16 @@
 The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
+## 0.5.2 - 2026-12-13
+Commit: pending
+
+- The Layout picker gains six asymmetric presets: big left with two or three
+  small charts, two small charts left of a big chart, and big top or bottom
+  with two small charts. The large cell is half the workspace and always stays
+  in the main slot, so a single-chart workspace keeps its chart.
+- The six presets render as icon tiles under the grid instead of Vela's text
+  rows; the 4×4 grid and the SYNC switches are unchanged.
+
 ## 0.5.1 - 2026-12-13
 Commit: 20b8227
 
