@@ -1177,7 +1177,10 @@ connected display, clamps the size to that display's work area and keeps the
 title bar on screen, and saves on resize/move/maximize plus close. The smoke
 result includes `titlebar.bridge`, `paddingRight`, `appRegion`, and `build`.
 
-**Multiple desktop windows share one tab list.** `screener.tabs` is global;
+**Multiple desktop windows share one tab list.** The main process caps the app
+at ten windows (`MAX_WINDOWS` in `electron/main.cjs`, main included; a reserved
+id counts until its window opens) and the renderer toasts when the cap is hit.
+`screener.tabs` is global;
 `WorkspaceTab.owner` (`lib/windows.ts`) names the window that renders the tab
 and an absent owner means the main window. Every window keeps the full list in
 state and only renders `ownedTabs(windowId)`; the active tab is per window

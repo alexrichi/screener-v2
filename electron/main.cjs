@@ -35,7 +35,12 @@ const windows = new Map();
 const windowIds = new Map();
 /** Ids handed out by `screener:reserve-window` and not opened yet. */
 const pendingWindows = new Set();
-const MAX_WINDOWS = 4;
+/**
+ * Upper bound on the app windows, main included; reservations count until the
+ * window opens. Each window runs live charts, so the cap is a memory/GPU guard,
+ * not an Electron limit.
+ */
+const MAX_WINDOWS = 10;
 
 let sidecar = null;
 let ownsSidecar = false;
