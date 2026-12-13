@@ -4,7 +4,7 @@ The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
 ## 0.5.2 - 2026-12-13
-Commit: pending
+Commit: 21d4968
 
 - The Layout picker gains six asymmetric presets: big left with two or three
   small charts, two small charts left of a big chart, and big top or bottom
