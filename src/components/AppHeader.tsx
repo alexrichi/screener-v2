@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Menu, Popover } from '@base-ui/react';
 import {
   AppWindow,
+  ChevronLeft,
   ChevronRight,
   Copy,
   Download,
@@ -100,6 +101,8 @@ export function AppHeader({
     null,
   );
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const [tabScroll, setTabScroll] = useState({ left: false, right: false });
   const windowApi = typeof window === 'undefined' ? undefined : window.screenerWindow;
   const isMain = windowId === 'main';
   const otherWindows = windows.filter((win) => win.id !== windowId);
@@ -133,6 +136,60 @@ export function AppHeader({
       window.removeEventListener('keydown', onKey);
     };
   }, [tabMenu]);
+
+  const updateTabScroll = useCallback(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const left = strip.scrollLeft > 1;
+    const right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
+    setTabScroll((prev) =>
+      prev.left === left && prev.right === right ? prev : { left, right },
+    );
+  }, []);
+
+  useEffect(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    updateTabScroll();
+    const observer = new ResizeObserver(updateTabScroll);
+    observer.observe(strip);
+    for (const child of Array.from(strip.children)) observer.observe(child);
+    strip.addEventListener('scroll', updateTabScroll, { passive: true });
+    window.addEventListener('resize', updateTabScroll);
+    return () => {
+      observer.disconnect();
+      strip.removeEventListener('scroll', updateTabScroll);
+      window.removeEventListener('resize', updateTabScroll);
+    };
+  }, [tabs.length, updateTabScroll]);
+
+  // A new, activated or restored tab stays visible without moving the page.
+  useEffect(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const tab = Array.from(strip.querySelectorAll<HTMLElement>('[data-tab-id]')).find(
+      (node) => node.dataset.tabId === activeId,
+    );
+    if (!tab) return;
+    const tabRect = tab.getBoundingClientRect();
+    const stripRect = strip.getBoundingClientRect();
+    // Keep the tab clear of the 28px arrow that overlays each edge.
+    const edge = 28;
+    if (tabRect.left < stripRect.left + edge) {
+      strip.scrollLeft -= stripRect.left + edge - tabRect.left + 4;
+    } else if (tabRect.right > stripRect.right - edge) {
+      strip.scrollLeft += tabRect.right - (stripRect.right - edge) + 4;
+    }
+  }, [activeId, tabs.length]);
+
+  const scrollTabs = (direction: -1 | 1) => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    strip.scrollBy({
+      left: direction * Math.max(160, Math.round(strip.clientWidth * 0.6)),
+      behavior: 'smooth',
+    });
+  };
 
   const matches = useMemo(() => {
     const needle = query.trim().toUpperCase();
@@ -462,94 +519,124 @@ export function AppHeader({
           </button>
         </div>
 
-      <div className="flex min-w-0 flex-1 items-stretch gap-px overflow-x-auto overflow-y-hidden px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {tabs.map((tab) => {
-          const active = tab.id === activeId;
-          const dragging = dragId === tab.id;
-          const over = overId === tab.id && dragId !== tab.id;
-          return (
-            <div
-              key={tab.id}
-              draggable
-              onDragStart={(event) => {
-                setDragId(tab.id);
-                event.dataTransfer.effectAllowed = 'move';
-                event.dataTransfer.setData('text/plain', tab.id);
-              }}
-              onDragOver={(event) => {
-                if (!dragId || dragId === tab.id) return;
-                event.preventDefault();
-                event.dataTransfer.dropEffect = 'move';
-                setOverId(tab.id);
-              }}
-              onDragLeave={() => setOverId((prev) => (prev === tab.id ? null : prev))}
-              onDrop={(event) => {
-                event.preventDefault();
-                const from = dragId ?? event.dataTransfer.getData('text/plain');
-                if (from && from !== tab.id) onMove(from, tab.id);
-                setDragId(null);
-                setOverId(null);
-              }}
-              onDragEnd={() => {
-                setDragId(null);
-                setOverId(null);
-              }}
-              onContextMenu={(event) => {
-                if (!windowApi || !onMoveToNewWindow) return;
-                event.preventDefault();
-                setTabMenu({ x: event.clientX, y: event.clientY, tabId: tab.id });
-              }}
-              className={cn(
-                'group flex shrink-0 items-center self-center rounded-md border transition-colors',
-                dragging && 'opacity-40',
-                over && 'border-primary/50 bg-primary-soft',
-                active
-                  ? 'border-primary/35 bg-primary-soft text-foreground'
-                  : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
-              )}
-            >
-              <button
-                type="button"
-                onClick={() => onActivate(tab.id)}
-                title={`${tab.symbol} · ${tab.timeframe} · ${layoutLabel(tab.layout)}`}
-                className="flex h-7 min-w-0 items-center gap-1.5 px-2 text-[12px] font-medium"
+      <div className="flex min-w-0 flex-1 items-stretch">
+        <div className="relative flex min-w-0 shrink items-stretch">
+          <div
+            ref={stripRef}
+            className="flex h-full min-w-0 shrink items-stretch gap-px overflow-x-auto overflow-y-hidden px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {tabs.map((tab) => {
+            const active = tab.id === activeId;
+            const dragging = dragId === tab.id;
+            const over = overId === tab.id && dragId !== tab.id;
+            return (
+              <div
+                key={tab.id}
+                data-tab-id={tab.id}
+                draggable
+                onDragStart={(event) => {
+                  setDragId(tab.id);
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('text/plain', tab.id);
+                }}
+                onDragOver={(event) => {
+                  if (!dragId || dragId === tab.id) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = 'move';
+                  setOverId(tab.id);
+                }}
+                onDragLeave={() => setOverId((prev) => (prev === tab.id ? null : prev))}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  const from = dragId ?? event.dataTransfer.getData('text/plain');
+                  if (from && from !== tab.id) onMove(from, tab.id);
+                  setDragId(null);
+                  setOverId(null);
+                }}
+                onDragEnd={() => {
+                  setDragId(null);
+                  setOverId(null);
+                }}
+                onContextMenu={(event) => {
+                  if (!windowApi || !onMoveToNewWindow) return;
+                  event.preventDefault();
+                  setTabMenu({ x: event.clientX, y: event.clientY, tabId: tab.id });
+                }}
+                className={cn(
+                  'group flex shrink-0 items-center self-center rounded-md border transition-colors',
+                  dragging && 'opacity-40',
+                  over && 'border-primary/50 bg-primary-soft',
+                  active
+                    ? 'border-primary/35 bg-primary-soft text-foreground'
+                    : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
+                )}
               >
-                <span className="max-w-24 truncate">{symbolLabel(tab.symbol)}</span>
-                <span
-                  className={cn(
-                    'rounded border px-1 font-mono text-[9px] leading-4',
-                    active
-                      ? 'border-primary/30 bg-primary/15 text-foreground'
-                      : 'border-border bg-muted/60 text-muted-foreground',
-                  )}
-                >
-                  {layoutLabel(tab.layout)}
-                </span>
-              </button>
-              {windowApi || tabs.length > 1 ? (
                 <button
                   type="button"
-                  onClick={() => onClose(tab.id)}
-                  title={
-                    windowId === 'main'
-                      ? tabs.length === 1
-                        ? 'Close app (workspace stays saved)'
-                        : 'Close workspace'
-                      : tabs.length === 1
-                        ? 'Close window'
-                        : 'Close workspace'
-                  }
-                  className={cn(
-                    'mr-1 inline-flex size-5 items-center justify-center rounded text-muted-foreground/60 hover:bg-black/20 hover:text-negative',
-                    active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
-                  )}
+                  onClick={() => onActivate(tab.id)}
+                  title={`${tab.symbol} · ${tab.timeframe} · ${layoutLabel(tab.layout)}`}
+                  className="flex h-7 min-w-0 items-center gap-1.5 px-2 text-[12px] font-medium"
                 >
-                  <X className="size-3" />
+                  <span className="max-w-24 truncate">{symbolLabel(tab.symbol)}</span>
+                  <span
+                    className={cn(
+                      'rounded border px-1 font-mono text-[9px] leading-4',
+                      active
+                        ? 'border-primary/30 bg-primary/15 text-foreground'
+                        : 'border-border bg-muted/60 text-muted-foreground',
+                    )}
+                  >
+                    {layoutLabel(tab.layout)}
+                  </span>
                 </button>
-              ) : null}
-            </div>
-          );
-        })}
+                {windowApi || tabs.length > 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => onClose(tab.id)}
+                    title={
+                      windowId === 'main'
+                        ? tabs.length === 1
+                          ? 'Close app (workspace stays saved)'
+                          : 'Close workspace'
+                        : tabs.length === 1
+                          ? 'Close window'
+                          : 'Close workspace'
+                    }
+                    className={cn(
+                      'mr-1 inline-flex size-5 items-center justify-center rounded text-muted-foreground/60 hover:bg-black/20 hover:text-negative',
+                      active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+                    )}
+                  >
+                    <X className="size-3" />
+                  </button>
+                ) : null}
+              </div>
+            );
+            })}
+          </div>
+          {tabScroll.left ? (
+            <button
+              type="button"
+              title="Scroll tabs left"
+              aria-label="Scroll tabs left"
+              onClick={() => scrollTabs(-1)}
+              className="absolute left-0 top-1/2 z-10 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md bg-background/90 text-muted-foreground shadow-sm transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <ChevronLeft className="size-3.5" />
+            </button>
+          ) : null}
+          {tabScroll.right ? (
+            <button
+              type="button"
+              title="Scroll tabs right"
+              aria-label="Scroll tabs right"
+              onClick={() => scrollTabs(1)}
+              className="absolute right-0 top-1/2 z-10 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md bg-background/90 text-muted-foreground shadow-sm transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <ChevronRight className="size-3.5" />
+            </button>
+          ) : null}
+        </div>
 
         <Popover.Root open={pickerOpen} onOpenChange={setPickerOpen}>
           <Popover.Trigger
