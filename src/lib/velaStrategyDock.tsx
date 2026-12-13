@@ -18,8 +18,11 @@ registerWidgetAttachment({
     root.render(<StrategyPanel tabId={tabId} />);
     const strip = ctx.dockStrip(el, { position: 'below-bottombar' });
     return () => {
-      root.unmount();
       strip();
+      // Vela tears the workspace down inside React's commit when a tab closes.
+      // Unmounting this nested root synchronously there trips React's render
+      // guard, so the root is released right after the current task.
+      queueMicrotask(() => root.unmount());
     };
   },
 });
