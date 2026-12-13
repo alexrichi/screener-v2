@@ -1259,7 +1259,7 @@ export default function App() {
       }
       const id = await api.reserveWindow();
       if (!id) {
-        toast.error('Window limit reached');
+        toast.error('Window limit reached (10 windows)');
         return;
       }
       const tab = makeTab(
@@ -1321,7 +1321,7 @@ export default function App() {
       if (!source) return;
       const id = await api.reserveWindow();
       if (!id) {
-        toast.error('Window limit reached');
+        toast.error('Window limit reached (10 windows)');
         return;
       }
       // Open a copy first and close the source only after the new window reports
@@ -1384,7 +1384,7 @@ export default function App() {
       if (!found) return;
       const id = await api.reserveWindow();
       if (!id) {
-        toast.error('Window limit reached');
+        toast.error('Window limit reached (10 windows)');
         return;
       }
       copyTabIntoWindow(found.tab, id);
