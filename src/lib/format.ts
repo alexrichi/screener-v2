@@ -1,3 +1,5 @@
+import { LAYOUT_PRESETS } from './layoutPresets';
+
 /** Group with a non-breaking space: `77 919.20`, not `77,919.20`. */
 function groupThousands(text: string): string {
   return text.replace(/,/g, '\u00a0');
@@ -75,14 +77,10 @@ export function layoutLabel(layout: string): string {
     '2v': '1×2',
     '4': '2×2',
     '8': '4×2',
-    'screener-big-left-2': 'BL2',
-    'screener-big-left-3': 'BL3',
-    'screener-big-right-2': 'BR2',
-    'screener-big-top-2': 'BT2',
-    'screener-big-top-3': 'BT3',
-    'screener-big-bottom-2': 'BB2',
   };
   if (preset[layout]) return preset[layout];
+  const customPreset = LAYOUT_PRESETS.find((item) => item.id === layout);
+  if (customPreset) return customPreset.badge;
   const custom = /^g(\d+)x(\d+)$/.exec(layout);
   if (custom) return `${custom[1]}×${custom[2]}`;
   return layout;
