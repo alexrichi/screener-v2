@@ -3,6 +3,18 @@
 The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
+## 0.5.3 - 2026-12-20
+Commit: pending
+
+- Pine point-shape labels (`label.new` and `plotshape`/`plotchar` with arrow,
+  triangle, circle, diamond and other point styles) keep their text outside
+  the marker: above the icon for `abovebar`/`bottom` locations and below it
+  for `belowbar`/`top`/`price`, with the whole multi-line text block clear of
+  the marker.
+- `arrowup`/`arrowdown` labels draw as arrows with a stem and head instead of
+  triangles, matching candle-pattern indicators such as Candlestick Patterns
+  Identified.
+
 ## 0.5.2 - 2026-12-13
 Commit: 21d4968
 
