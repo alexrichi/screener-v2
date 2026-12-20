@@ -4,7 +4,7 @@ The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
 ## 0.5.3 - 2026-12-20
-Commit: pending
+Commit: c557857
 
 - Pine point-shape labels (`label.new` and `plotshape`/`plotchar` with arrow,
   triangle, circle, diamond and other point styles) keep their text outside
