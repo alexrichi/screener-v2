@@ -4,7 +4,7 @@ The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
 ## 0.5.4 - 2026-12-21
-Commit: pending
+Commit: 16d60e3
 
 - The open drawing quick toolbar re-themes in place when the app switches
   between dark and light, so it no longer stays dark over a light chart.
