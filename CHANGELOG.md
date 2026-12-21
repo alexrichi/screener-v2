@@ -3,6 +3,16 @@
 The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
+## 0.5.4 - 2026-12-21
+Commit: pending
+
+- The open drawing quick toolbar re-themes in place when the app switches
+  between dark and light, so it no longer stays dark over a light chart.
+- The chart's hover control clusters (pane controls at the top-right and the
+  cell controls at the bottom-center) use the elevated theme surface and
+  border tokens instead of a fixed dark scrim; their icons stay readable in
+  light and dark themes.
+
 ## 0.5.3 - 2026-12-20
 Commit: c557857
 
