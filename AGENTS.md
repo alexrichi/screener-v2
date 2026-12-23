@@ -135,6 +135,9 @@ src/
     ai/debugRun.ts                debug worker lifecycle and timeout
     ai/debugResult.ts             engine run to ScriptRunSummary mapping
     ai/model.ts                   OpenAI-compatible provider + config and transcription calls
+    ai/prompt.ts                  system prompt builder
+    ai/skills.ts                  bundled SKILL.md loader/catalog
+    ai/skills/<id>/SKILL.md       built-in skill workflows
     ai/title.ts                   one-shot generated title for assistant-ui chats
     ai/tools.ts                   app tools: script, chart context, debug run
     ai/target.ts                  script/chart target carried by AI tool calls
@@ -821,12 +824,13 @@ timestamps. `AssistantUiThread` is controlled: the sidebar passes
 `initialMessages` and receives `onSave`, and remounts it with
 `key={session.id}` when the chat changes. The adapter parses the AI SDK's
 `toUIMessageStream`/`readUIMessageStream`, and
-`lib/ai/uiParts.ts` maps its parts: reasoning to the kit's Reasoning (labelled
-`Thought`), text before the last tool call to reasoning (step notes), tool calls
-to the tool cards, and the final answer text as text. `ChainOfThoughtGroup` folds
-a run into one `Used N <tools>` line; `ToolActivityGroup` names each smaller tool
-run, and the kit's `group-chainOfThought` honours the `ChainOfThought` slot.
-The assistant keeps interim notes short. The tab strip switches between the current chat
+`lib/ai/uiParts.ts` maps its parts: provider reasoning to the kit's Reasoning
+(labelled `Thought`), every text part (interim step notes and the final answer)
+to visible text, and tool calls to the tool cards. Visible text separates
+adjacent activity runs; `ChainOfThoughtGroup` folds a run into one
+`Used N <tools>` line, and `ToolActivityGroup` names each smaller tool run;
+the kit's `group-chainOfThought` honours the `ChainOfThought` slot.
+Interim notes stay one short sentence. The tab strip switches between the current chat
 and `All chats`; the history view has search, relative-date groups, inline rename
 and delete, and hides chats with no messages. The first assistant reply triggers
 one `generateText` title call in the user's language (fallback: the first user
@@ -835,6 +839,18 @@ model otherwise spends the whole small token budget thinking and returns no
 text. `titleSource: 'user'` stops later generated titles from overwriting a
 manual rename. `screener.ai.aui.v1` is folded into one session and
 removed on first load.
+
+The fixed assistant prompt is built by `lib/ai/prompt.ts`
+(`buildAiSystemPrompt`) with target, active chart and active workspace
+context appended; `App.tsx` passes those and no longer keeps the inline
+prompt. `lib/ai/skills.ts` imports the bundled `SKILL.md` files raw and
+parses name, description and body; the system prompt lists
+`<available_skills>` and the `load_skill` tool returns full instructions on
+demand. Skill ids are `chart-analysis`, `pine-create` and `pine-debug`;
+adding a skill is a new folder under `src/lib/ai/skills/` plus an import in
+`skills.ts`; no sidecar or wire change is needed. Communication and skill
+guidance is adapted from OpenCode (MIT), with attribution in
+`THIRD_PARTY_NOTICES.md`.
 
 The composer keeps the model and reasoning pickers inside the action row, which
 keeps a narrow sidebar readable. The same row carries the **Chart** toggle (the active
@@ -1059,7 +1075,11 @@ service groups the selected venues at the step and sends one combined ladder of
 up to 100 levels a side plus the trade tape at 10 Hz; `lib/orderflow.ts` holds
 the frame, settings and reducer, and the browser never merges raw venue books.
 `Sold`, `Bought`,
-`Delta` and `Volume` count trades since the panel opened or `Reset`; the
+`Delta` and `Volume` count trades since the panel opened or `Reset`; the DOM
+draws background histograms on the `Bid`, `Ask`, `Delta` and `Volume` cells in
+displayed units over the rendered rows, with `Bid`/`Ask` sharing one scale,
+`Delta` and `Volume` on their own, the `Volume` column optional, and the row
+highlight kept separate. The
 `Trades` view filters by notional, joins one order's fills, pauses, and freezes
 on hover. Every `Book`, `DOM` and `Trades` setting lives at
 `screener.orderflow.v2`, keyed per instrument (`orderFlowSymbolKey`); the
@@ -1317,10 +1337,15 @@ Nautilus integration. Do not add them, or scaffold for them, without an explicit
 request. Keep public market data and the Vela host separated so a future sidecar can
 replace the data boundary cleanly.
 
-**Licensing.** Vela is Apache-2.0 and its attribution watermark stays enabled.
-The local Pine engine is MIT. LuxAlgo Library scripts keep their own licence
-(usually CC BY-NC-SA 4.0) and are saved with the header intact; private use is
-fine, redistribution is not without meeting those terms.
+**Licensing.** `THIRD_PARTY_NOTICES.md` collects third-party notices: Vela
+(Apache-2.0, with its `NOTICE` verbatim) and the MIT-licensed components grouped
+under a single MIT permission text. First-party app, `@screener/core`,
+`pine-engine` and `pine-editor` licences stay in their own `LICENSE` files and
+are not duplicated there. Update `THIRD_PARTY_NOTICES.md` once when adding,
+updating or adapting third-party code, without duplicating entries or licence
+texts. Vela's attribution watermark stays enabled. LuxAlgo Library scripts keep
+their own licence (usually CC BY-NC-SA 4.0) and are saved with the header intact;
+private use is fine, redistribution is not without meeting those terms.
 
 **No secrets.** The app uses public endpoints only. Never add API keys to the client
 or commit `.env`; `.env*` is gitignored.

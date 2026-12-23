@@ -83,15 +83,19 @@ questions about the chart image.
   is shown as `Editing <name>` and survives switching Pine tabs.
 - Draw: list native chart drawings, add one by tool and anchors, or update,
   restyle, remove and clear them as undoable chart actions.
+- Load built-in skills on demand: `chart-analysis`, `pine-create` and
+  `pine-debug` load via `load_skill` for chart reading, creating Pine scripts,
+  and debugging.
 
 The sidebar keeps every chat until you delete it. `Chat` / `All chats` tabs:
 history searches titles and chart context, groups chats by date, renames inline
 and deletes. After the first reply it generates a short title in the user's
 language, falling back to the first prompt. The composer accepts pasted, dropped
 or picked images and text files, dictated prompts and an optional **Chart**
-capture that attaches the active chart image. A run's activity is folded into a
-`Used N …` line: expand it for the Thoughts and tool cards, and expand those
-further for details. The final answer stays visible. The composer also picks the
+capture that attaches the active chart image. Short interim notes between tool
+steps stay visible, while tool runs fold into `Used N …` lines: expand one for
+its Thoughts and tool cards, and expand those further for details. The final
+answer stays visible. The composer also picks the
 model and reasoning level. The assistant creates a new indicator or strategy in
 a fresh buffer and applies it to the chart; when the editor holds an unsaved
 draft, it asks whether to save, discard or cancel before replacing the buffer. Every Pine indicator's legend
@@ -226,6 +230,10 @@ the same `build` string.
   reads them around the chart venue's mid, and serves one combined ladder of up
   to 100 levels a side at the chosen step (about 1/500 of the price by default).
   The Book histogram follows the `Size` / `Total` choice.
+  In the DOM, the `Bid`, `Ask`, `Delta`, and `Volume` cells draw proportional
+  right-aligned background bars in the displayed unit; `Bid` and `Ask` share one
+  scale while `Delta` and `Volume` use their own, and the `Volume` column is
+  optional.
   `Sold`, `Bought`, `Delta`, and `Volume` count trades since the panel opened or
   `Reset`. The tape filters by notional, joins one order's fills, and can pause
   or freeze on hover. Binance rows carry `S` or `P` for spot and perpetual, and
@@ -392,7 +400,9 @@ release. See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## License
 
-The app code is MIT; see `LICENSE`. Third-party components keep their own
-licences: Vela is Apache-2.0, the Pine engine, editor, Monaco and the vendored
-syntax highlighter are MIT, and scripts imported from the LuxAlgo Library keep
-their own header (usually CC BY-NC-SA 4.0).
+The app code and the local `@screener/core`, `@screener/pine-engine`, and
+`@screener/pine-editor` packages are MIT-licensed under their own `LICENSE`
+files. Third-party notices and adapted code are collected in
+`THIRD_PARTY_NOTICES.md`, including Vela (Apache-2.0, with its `NOTICE`).
+Scripts imported from the LuxAlgo Library keep their own licence header
+(usually CC BY-NC-SA 4.0).

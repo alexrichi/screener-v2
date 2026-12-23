@@ -93,9 +93,16 @@ There is no lint script; do not claim one. Then prove the change where it runs:
 
 ## Licensing
 
-- App code is MIT; see `LICENSE`.
-- Vela is Apache-2.0: keep its `NOTICE`, licence text and attribution mark.
-- `pine-engine`, `pine-editor` and the vendored Pine highlighter are MIT.
+- First-party code — the app, `@screener/core`, `pine-engine` and
+  `pine-editor` — is MIT-licensed under its own `LICENSE` files. Those licences
+  are not repeated in `THIRD_PARTY_NOTICES.md`.
+- Third-party notices live in `THIRD_PARTY_NOTICES.md`: Vela (Apache-2.0, with
+  its `NOTICE` reproduced verbatim) and the MIT-licensed components grouped
+  under a single MIT permission text. When adding, updating or adapting
+  third-party code, update that file once, without duplicating entries or
+  licence texts.
+- Keep Vela's attribution mark enabled; see the attribution requirement in
+  its `NOTICE` in `THIRD_PARTY_NOTICES.md`.
 - LuxAlgo Library sources keep their own header (usually CC BY-NC-SA 4.0);
   private use is fine, redistribution needs those terms.
 - Do not relicense third-party code.
