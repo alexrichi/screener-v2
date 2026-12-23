@@ -10,6 +10,7 @@ import type {
 } from './drawings';
 import { applyEdits } from './edits';
 import { outlineScript } from './scriptOutline';
+import { AI_SKILLS, findSkill } from './skills';
 import type { AiScriptTarget } from './target';
 
 /** Source above this is not sent whole; the model reads it in ranges. */
@@ -70,6 +71,31 @@ export interface AiToolRuntime {
  */
 export function createAppTools(runtime: AiToolRuntime) {
   return {
+    load_skill: tool({
+      description:
+        'Load the full workflow instructions for a built-in Screener skill. Call with an exact id from <available_skills> before starting a task that matches the skill description.',
+      inputSchema: z.object({
+        id: z.string().describe('Skill id from <available_skills>.'),
+      }),
+      execute: async ({ id }) => {
+        const skill = findSkill(id);
+        if (!skill) {
+          return {
+            loaded: false,
+            error: `Unknown skill "${id}".`,
+            available: AI_SKILLS.map((item) => item.id),
+          };
+        }
+        return {
+          loaded: true,
+          id: skill.id,
+          name: skill.name,
+          description: skill.description,
+          instructions: skill.instructions,
+        };
+      },
+    }),
+
     get_chart_context: tool({
       description:
         'Read the active chart: symbol, timeframe, layout, chart count, on-chart indicators, the applied Pine-panel script (appliedPine) and the visible window. Use this to check what is actually on the chart; the editor buffer may differ.',

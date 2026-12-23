@@ -7,7 +7,7 @@ function parts(values: unknown[]): UIMessage['parts'] {
 }
 
 describe('uiPartsToAssistant', () => {
-  it('turns step narration into reasoning and keeps the answer after the last tool', () => {
+  it('keeps interim text visible and collapses only provider reasoning', () => {
     const out = uiPartsToAssistant(
       parts([
         { type: 'text', text: 'Смотрю код.' },
@@ -24,7 +24,7 @@ describe('uiPartsToAssistant', () => {
     );
 
     expect(out).toEqual([
-      { type: 'reasoning', text: 'Смотрю код.' },
+      { type: 'text', text: 'Смотрю код.' },
       { type: 'reasoning', text: 'Ищу FVG.' },
       {
         type: 'tool-call',
@@ -35,6 +35,79 @@ describe('uiPartsToAssistant', () => {
         result: { chars: 10 },
       },
       { type: 'text', text: 'Готово.' },
+    ]);
+  });
+
+  it('keeps every interim note visible across a script edit and run sequence', () => {
+    const out = uiPartsToAssistant(
+      parts([
+        { type: 'reasoning', text: 'Сначала посмотрю текущий скрипт.' },
+        { type: 'text', text: 'Открываю скрипт.' },
+        {
+          type: 'tool-get_script',
+          toolCallId: 'call-1',
+          state: 'output-available',
+          input: {},
+          output: { chars: 120 },
+        },
+        { type: 'text', text: 'Применяю правку.' },
+        {
+          type: 'tool-edit_code',
+          toolCallId: 'call-2',
+          state: 'output-available',
+          input: { patches: [] },
+          output: { applied: true },
+        },
+        {
+          type: 'tool-apply_live',
+          toolCallId: 'call-3',
+          state: 'output-available',
+          input: {},
+          output: { ok: true },
+        },
+        { type: 'text', text: 'Проверяю результат.' },
+        {
+          type: 'tool-run_script',
+          toolCallId: 'call-4',
+          state: 'output-available',
+          input: {},
+          output: { ok: true },
+        },
+        { type: 'text', text: 'Готово: линия нарисована.' },
+      ]),
+    );
+
+    const texts = out.filter((part) => part.type === 'text');
+    expect(texts).toEqual([
+      { type: 'text', text: 'Открываю скрипт.' },
+      { type: 'text', text: 'Применяю правку.' },
+      { type: 'text', text: 'Проверяю результат.' },
+      { type: 'text', text: 'Готово: линия нарисована.' },
+    ]);
+    expect(out.filter((part) => part.type === 'reasoning')).toEqual([
+      { type: 'reasoning', text: 'Сначала посмотрю текущий скрипт.' },
+    ]);
+    expect(
+      out.filter((part) => part.type === 'tool-call').map((part) => part.toolName),
+    ).toEqual(['get_script', 'edit_code', 'apply_live', 'run_script']);
+    expect(
+      out.filter((part) => part.type === 'tool-call').map((part) => part.result),
+    ).toEqual([
+      { chars: 120 },
+      { applied: true },
+      { ok: true },
+      { ok: true },
+    ]);
+    expect(out.map((part) => part.type)).toEqual([
+      'reasoning',
+      'text',
+      'tool-call',
+      'text',
+      'tool-call',
+      'tool-call',
+      'text',
+      'tool-call',
+      'text',
     ]);
   });
 

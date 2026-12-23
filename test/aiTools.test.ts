@@ -1,6 +1,7 @@
 ﻿import { describe, expect, it } from 'vitest';
 import { emptyRunSummary } from '../src/lib/ai/debugResult';
 import type { DrawingRequest } from '../src/lib/ai/drawings';
+import { AI_SKILLS } from '../src/lib/ai/skills';
 import { createAppTools } from '../src/lib/ai/tools';
 
 const meta = { symbol: 'BINANCE:BTCUSDT.P', timeframe: '15', bars: 3, maxBarsBack: null };
@@ -16,6 +17,31 @@ const drawingStubs = {
 };
 
 describe('AI tools', () => {
+  it('loads a built-in skill by id and lists available ids for an unknown id', async () => {
+    const tools = createAppTools({} as never);
+    const skill = AI_SKILLS[1];
+
+    await expect(
+      tools.load_skill.execute!({ id: skill.id }, {} as never),
+    ).resolves.toEqual({
+      loaded: true,
+      id: skill.id,
+      name: skill.name,
+      description: skill.description,
+      instructions: skill.instructions,
+    });
+    await expect(
+      tools.load_skill.execute!({ id: ` ${skill.id} ` }, {} as never),
+    ).resolves.toMatchObject({ loaded: true, id: skill.id });
+    await expect(
+      tools.load_skill.execute!({ id: 'missing-skill' }, {} as never),
+    ).resolves.toEqual({
+      loaded: false,
+      error: 'Unknown skill "missing-skill".',
+      available: AI_SKILLS.map((item) => item.id),
+    });
+  });
+
   it('passes the requested debug bar to the worker run', async () => {
     const seen: Array<{ source: string; bar?: number }> = [];
     const summary = emptyRunSummary(meta);
