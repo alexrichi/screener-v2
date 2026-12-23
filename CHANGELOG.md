@@ -3,6 +3,26 @@
 The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
+## 0.6.1 - 2026-12-24
+Commit: pending
+
+- Custom AI skills can be written and edited in the app: Settings → AI
+  assistant's `Load skills…` button opens a lazy Monaco Markdown editor for one
+  skills document (a YAML frontmatter block per skill with `name`,
+  `description`, optional `id` and the instructions; comment lines starting
+  with `<!--` are ignored). The document survives reloads, syncs across
+  windows, and validates live with line-numbered errors that keep `Load skills`
+  disabled until it parses; ids derive from `id`, the name slug or `custom`
+  and never collide with built-ins or earlier blocks.
+- Custom skills join the built-in `chart-analysis`, `pine-create` and
+  `pine-debug` skills in `<available_skills>` and resolve through `load_skill`,
+  which also reports the detected language of the instructions. The assistant
+  follows a skill's workflow by meaning while keeping interim notes and the
+  final answer in the user's language. `monaco-editor` is now a direct
+  dependency shared with the Pine editor through Vite dedupe, the Pine editor
+  theme is restored after the dialog closes, and README, README.ru, AGENTS and
+  `THIRD_PARTY_NOTICES.md` were updated.
+
 ## 0.6.0 - 2026-12-23
 Commit: a96532e
 
