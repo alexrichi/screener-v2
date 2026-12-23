@@ -21,6 +21,7 @@ import {
   formatSize,
   formatTradeTime,
   groupingOptions,
+  histogramPercent,
   isOrderFlowPreferences,
   mergeTradeTotals,
   normalizeVenueSelection,
@@ -397,6 +398,93 @@ function DomTab({
 
   if (keys.length === 0) return <Empty text="Waiting for the book…" />;
 
+  const unit = settings.dom.unit;
+  const rows = keys.map((key) => {
+    const price = Number((key * step).toPrecision(12));
+    const bidSize = bidMap.get(key) ?? 0;
+    const askSize = askMap.get(key) ?? 0;
+    const side = bestAskKey > 0 && key >= bestAskKey ? 'ask' : bestBidKey > 0 && key <= bestBidKey ? 'bid' : 'spread';
+    const traded = totals.get(key) ?? { buy: 0, sell: 0 };
+    const delta = traded.buy - traded.sell;
+    const last = lastSizes.get(key);
+    const resting = side === 'ask' ? askSize : bidSize;
+    const threshold = side === 'ask' ? askThreshold : bidThreshold;
+    const highlight = resting > 0 && threshold > 0 && resting >= threshold;
+    const scale = (value: number) => (unit === 'quote' ? value * price : value);
+    const values: Record<string, { text: string; color?: string }> = {
+      sold: {
+        text: domSize(traded.sell, unit, price),
+        color: settings.dom.askColor,
+      },
+      bid: { text: domSize(bidSize, unit, price) },
+      price: {
+        text: formatPrice(price, decimals),
+        color: side === 'ask' ? settings.dom.askColor : side === 'bid' ? settings.dom.bidColor : undefined,
+      },
+      ask: { text: domSize(askSize, unit, price) },
+      bought: {
+        text: domSize(traded.buy, unit, price),
+        color: settings.dom.bidColor,
+      },
+      delta: (() => {
+        const text = domSize(Math.abs(delta), unit, price);
+        return {
+          text: text ? `${delta > 0 ? '+' : '-'}${text}` : '',
+          color:
+            delta > 0
+              ? settings.dom.bidColor
+              : delta < 0
+                ? settings.dom.askColor
+                : undefined,
+        };
+      })(),
+      volume: {
+        text: domSize(traded.buy + traded.sell, unit, price),
+      },
+      last: {
+        text: last === undefined ? '' : domSize(last, unit, price),
+      },
+    };
+    return {
+      key,
+      side,
+      highlight,
+      values,
+      bid: scale(bidSize),
+      ask: scale(askSize),
+      delta: scale(delta),
+      volume: scale(traded.buy + traded.sell),
+    };
+  });
+  const bookMax = rows.reduce((max, row) => Math.max(max, row.bid, row.ask), 0);
+  const deltaMax = rows.reduce((max, row) => Math.max(max, Math.abs(row.delta)), 0);
+  const volumeMax = rows.reduce((max, row) => Math.max(max, row.volume), 0);
+  const histogram = (
+    id: string,
+    row: (typeof rows)[number],
+  ): { percent: number; color: string } | null => {
+    if (id === 'bid') {
+      const percent = histogramPercent(row.bid, bookMax);
+      return percent > 0 ? { percent, color: settings.dom.bidColor } : null;
+    }
+    if (id === 'ask') {
+      const percent = histogramPercent(row.ask, bookMax);
+      return percent > 0 ? { percent, color: settings.dom.askColor } : null;
+    }
+    if (id === 'delta') {
+      if (row.delta === 0) return null;
+      const percent = histogramPercent(Math.abs(row.delta), deltaMax);
+      return percent > 0
+        ? { percent, color: row.delta > 0 ? settings.dom.bidColor : settings.dom.askColor }
+        : null;
+    }
+    if (id === 'volume') {
+      const percent = histogramPercent(row.volume, volumeMax);
+      return percent > 0 ? { percent, color: 'var(--muted-foreground)' } : null;
+    }
+    return null;
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div
@@ -418,82 +506,55 @@ function DomTab({
         onPointerEnter={onEnter}
         onPointerLeave={onLeave}
       >
-        {keys.map((key) => {
-          const price = Number((key * step).toPrecision(12));
-          const bidSize = bidMap.get(key) ?? 0;
-          const askSize = askMap.get(key) ?? 0;
-          const side = bestAskKey > 0 && key >= bestAskKey ? 'ask' : bestBidKey > 0 && key <= bestBidKey ? 'bid' : 'spread';
-          const traded = totals.get(key) ?? { buy: 0, sell: 0 };
-          const delta = traded.buy - traded.sell;
-          const last = lastSizes.get(key);
-          const resting = side === 'ask' ? askSize : bidSize;
-          const threshold = side === 'ask' ? askThreshold : bidThreshold;
-          const highlight = resting > 0 && threshold > 0 && resting >= threshold;
-          const values: Record<string, { text: string; color?: string }> = {
-            sold: {
-              text: domSize(traded.sell, settings.dom.unit, price),
-              color: settings.dom.askColor,
-            },
-            bid: { text: domSize(bidSize, settings.dom.unit, price) },
-            price: {
-              text: formatPrice(price, decimals),
-              color: side === 'ask' ? settings.dom.askColor : side === 'bid' ? settings.dom.bidColor : undefined,
-            },
-            ask: { text: domSize(askSize, settings.dom.unit, price) },
-            bought: {
-              text: domSize(traded.buy, settings.dom.unit, price),
-              color: settings.dom.bidColor,
-            },
-            delta: (() => {
-              const text = domSize(Math.abs(delta), settings.dom.unit, price);
-              return {
-                text: text ? `${delta > 0 ? '+' : '-'}${text}` : '',
-                color:
-                  delta > 0
-                    ? settings.dom.bidColor
-                    : delta < 0
-                      ? settings.dom.askColor
-                      : undefined,
-              };
-            })(),
-            volume: {
-              text: domSize(traded.buy + traded.sell, settings.dom.unit, price),
-            },
-            last: {
-              text: last === undefined ? '' : domSize(last, settings.dom.unit, price),
-            },
-          };
-          return (
-            <div
-              key={key}
-              className="relative grid items-center px-1 text-[11px]"
-              style={{ height: rowHeight, gridTemplateColumns: template }}
-            >
-              {highlight && (
-                <span
-                  className="pointer-events-none absolute inset-0"
-                  style={{
-                    backgroundColor: side === 'ask' ? settings.dom.askColor : settings.dom.bidColor,
-                    opacity: 0.14,
-                  }}
-                />
-              )}
-              {columns.map((column) => (
-                <span
+        {rows.map((row) => (
+          <div
+            key={row.key}
+            className="relative grid items-stretch px-1 text-[11px]"
+            style={{ height: rowHeight, gridTemplateColumns: template }}
+          >
+            {row.highlight && (
+              <span
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  backgroundColor: row.side === 'ask' ? settings.dom.askColor : settings.dom.bidColor,
+                  opacity: 0.14,
+                }}
+              />
+            )}
+            {columns.map((column) => {
+              const bar = histogram(column.id, row);
+              return (
+                <div
                   key={column.id}
                   className={
                     column.id === 'price'
-                      ? 'relative z-10 text-center text-foreground'
-                      : 'relative z-10 truncate text-right text-foreground'
+                      ? 'relative z-10 flex min-w-0 items-center justify-center'
+                      : 'relative z-10 flex min-w-0 items-center justify-end'
                   }
-                  style={values[column.id]?.color ? { color: values[column.id]!.color } : undefined}
                 >
-                  {values[column.id]?.text ?? ''}
-                </span>
-              ))}
-            </div>
-          );
-        })}
+                  {bar && (
+                    <span
+                      className="pointer-events-none absolute inset-y-[1px] right-0 rounded-l-sm"
+                      aria-hidden="true"
+                      data-histogram={column.id}
+                      style={{
+                        width: `${bar.percent}%`,
+                        backgroundColor: bar.color,
+                        opacity: 0.22,
+                      }}
+                    />
+                  )}
+                  <span
+                    className="relative z-10 min-w-0 truncate text-foreground"
+                    style={row.values[column.id]?.color ? { color: row.values[column.id]!.color } : undefined}
+                  >
+                    {row.values[column.id]?.text ?? ''}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        ))}
       </div>
       <div className="flex h-7 shrink-0 items-center justify-between border-t border-border/60 px-2 text-[10px] text-muted-foreground">
         <span>Traded since {state.startedAt ? formatSince(state.startedAt) : '—'} UTC</span>

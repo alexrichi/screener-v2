@@ -7,6 +7,7 @@ import {
   EMPTY_ORDER_FLOW_STATE,
   formatBaseSize,
   groupingOptions,
+  histogramPercent,
   mergeBooks,
   mergeTradeTotals,
   normalizeVenueSelection,
@@ -245,6 +246,28 @@ describe('order flow formatting', () => {
     expect(formatBaseSize(1.234e-5)).toBe('0.0000123');
     expect(formatBaseSize(0.0001)).toBe('0.0001');
     expect(formatBaseSize(1.5)).toBe('1.5');
+  });
+});
+
+describe('order flow histograms', () => {
+  it('scales a value against the column max', () => {
+    expect(histogramPercent(5, 10)).toBe(48.5);
+    expect(histogramPercent(2.5, 10)).toBe(24.25);
+  });
+
+  it('clamps values above the max to 97', () => {
+    expect(histogramPercent(15, 10)).toBe(97);
+  });
+
+  it('returns 0 for zero or negative values', () => {
+    expect(histogramPercent(0, 10)).toBe(0);
+    expect(histogramPercent(-3, 10)).toBe(0);
+  });
+
+  it('returns 0 for zero, negative or NaN max', () => {
+    expect(histogramPercent(5, 0)).toBe(0);
+    expect(histogramPercent(5, -10)).toBe(0);
+    expect(histogramPercent(5, Number.NaN)).toBe(0);
   });
 });
 

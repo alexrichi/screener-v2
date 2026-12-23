@@ -550,6 +550,12 @@ export function formatSize(value: number | null, unit: SizeUnit, price = 1): str
   return unit === 'quote' ? formatQuoteSize(value === null ? null : value * price) : formatBaseSize(value);
 }
 
+/** Right-aligned bar width as a percentage of its cell, capped at 97% so adjacent bars keep a gap; non-positive or non-finite inputs give 0. */
+export function histogramPercent(value: number, max: number): number {
+  if (!Number.isFinite(value) || !Number.isFinite(max) || value <= 0 || max <= 0) return 0;
+  return Math.min(97, (value / max) * 97);
+}
+
 export function formatGrouping(value: number): string {
   return value.toLocaleString('en-US', { maximumFractionDigits: 8 });
 }
