@@ -479,6 +479,9 @@ the UI, Electron and transport.
   (both kept current by `indicator:inputs`, which Vela emits for input and prop
   changes). Vela's external indicators are not persisted by the workspace
   document, so the host reapplies the stored script, inputs and props on mount.
+  A layout switch that pools or destroys the cell carrying `screener-pine`
+  re-applies the stored script to the active cell (every live cell with `All`)
+  via `lib/pineReapply.ts`; a named-layout swap skips it.
 - The visible time position is session-only: a reload frames the latest bars at
   the document's depth. The zoom level (visible bar count) persists per cell in
   `ext['screener.scale']` (`{ symbol, timeframe, bars }`) and is re-applied

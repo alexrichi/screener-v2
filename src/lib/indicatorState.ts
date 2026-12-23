@@ -40,6 +40,16 @@ export function savedLibraryId(instanceId: string): string {
 }
 
 /**
+ * Whether a layout change left the tab's applied script without a live copy:
+ * with `all` every live cell needs the handle, otherwise at least one live
+ * cell must carry it. No live cell means nothing to paint yet.
+ */
+export function pineNeedsReapply(liveCellsWithPine: readonly boolean[], all: boolean): boolean {
+  if (liveCellsWithPine.length === 0) return false;
+  return all ? liveCellsWithPine.some((hasPine) => !hasPine) : !liveCellsWithPine.some(Boolean);
+}
+
+/**
  * Deltas of a value bag against its schema's declaration defaults. Vela stores
  * the same shape for manifest indicators; a default that changes in the script
  * must not stay frozen in every saved document. Structural compare by JSON.

@@ -3,6 +3,7 @@ import {
   inputDeltas,
   isSavedIndicatorInstance,
   isStoredScripts,
+  pineNeedsReapply,
   savedIndicatorInstanceId,
   savedLibraryId,
 } from '../src/lib/indicatorState';
@@ -48,6 +49,35 @@ describe('inputDeltas', () => {
 
   it('ignores keys the schema does not declare', () => {
     expect(inputDeltas(schema, { length: 14, source: 'close', show: true, gone: 1 })).toBeUndefined();
+  });
+});
+
+describe('pineNeedsReapply', () => {
+  it('never asks for a reapply when there are no live cells', () => {
+    expect(pineNeedsReapply([], false)).toBe(false);
+    expect(pineNeedsReapply([], true)).toBe(false);
+  });
+
+  it('leaves a single cell that already carries the script alone', () => {
+    expect(pineNeedsReapply([true], false)).toBe(false);
+    expect(pineNeedsReapply([true], true)).toBe(false);
+  });
+
+  it('reapplies when no cell carries the script', () => {
+    expect(pineNeedsReapply([false, false], false)).toBe(true);
+    expect(pineNeedsReapply([false, false], true)).toBe(true);
+  });
+
+  it('accepts one of two cells when only one is required', () => {
+    expect(pineNeedsReapply([true, false], false)).toBe(false);
+  });
+
+  it('reapplies when `all` is set and a cell is missing it', () => {
+    expect(pineNeedsReapply([true, false], true)).toBe(true);
+  });
+
+  it('leaves every cell alone when `all` is set and all carry it', () => {
+    expect(pineNeedsReapply([true, true], true)).toBe(false);
   });
 });
 

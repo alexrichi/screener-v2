@@ -61,6 +61,7 @@ import {
   savedIndicatorInstanceId,
   savedLibraryId,
 } from '../lib/indicatorState';
+import { reapplyAppliedPine } from '../lib/pineReapply';
 import { PINE_ID, rememberScriptName } from '../lib/velaScripts';
 import { savedScriptUpdates } from '../lib/savedScripts';
 import '../lib/velaScale';
@@ -780,6 +781,8 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
     onPineSettingsRef.current = onPineSettings;
     const pineSettingsRef = useRef({ inputs: tab.pineInputs, props: tab.pineProps });
     pineSettingsRef.current = { inputs: tab.pineInputs, props: tab.pineProps };
+    const tabPineRef = useRef({ script: tab.pineScript, name: tab.pineName, all: tab.pineAll });
+    tabPineRef.current = { script: tab.pineScript, name: tab.pineName, all: tab.pineAll };
     const onPineRemovedRef = useRef(onPineRemoved);
     onPineRemovedRef.current = onPineRemoved;
     const savedScriptsRef = useRef(savedScripts);
@@ -1022,6 +1025,31 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
           console.warn('[screener] could not restore the Pine script', cause);
         }
       }
+      // A layout switch can pool or destroy the cell that carried the app-owned
+      // handle while another cell stays live; put the script back on whatever
+      // cells the new layout has.
+      const reapplyPine = () => {
+        if (pineSwapRef.current || wsRef.current !== ws) return;
+        const pine = tabPineRef.current;
+        reapplyAppliedPine({
+          script: pine.script,
+          name: pine.name,
+          all: pine.all,
+          inputs: pineSettingsRef.current.inputs,
+          props: pineSettingsRef.current.props,
+          swapping: pineSwapRef.current,
+          liveCellsWithPine: ws
+            .cells()
+            .map((cell) => cell.instances.some((item) => item.id === PINE_ID)),
+          apply: (request) =>
+            applyToCells(ws, request.script, request.name, request.all, request.inputs, request.props),
+          current: () => wsRef.current === ws,
+          onApplied: (script) => {
+            lastAppliedRef.current = script;
+          },
+          stateChanged: () => ws.context().stateChanged(),
+        });
+      };
 
       let timer: number | null = null;
       const sync = (): { symbol: string; timeframe: string; layout: string } | null => {
@@ -1075,6 +1103,7 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
       const offLayout = ws.on('layout:changed', () => {
         scheduleSync();
         syncMaximize();
+        reapplyPine();
       });
       const offMaximized = ws.on('cell:maximized', syncMaximize);
 
@@ -1250,9 +1279,12 @@ export const VelaWorkspaceHost = forwardRef<VelaWorkspaceHandle, Props>(
           const state = sanitizeState(layout.state);
           if (!state) return { ...empty, error: 'This layout cannot be read' };
           try {
+            pineSwapRef.current = true;
             ws.applyState(stripChartDefaultsInState(state));
           } catch (cause) {
             return { ...empty, error: cause instanceof Error ? cause.message : String(cause) };
+          } finally {
+            pineSwapRef.current = false;
           }
           // Restored saved handles carry the snapshot's source; switch them to
           // the current library source before the Pine swap.
