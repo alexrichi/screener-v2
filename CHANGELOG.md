@@ -3,6 +3,31 @@
 The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
+## 0.6.0 - 2026-12-23
+Commit: pending
+
+- The Order flow DOM draws proportional background histograms in the `Bid`,
+  `Ask`, `Delta` and `Volume` cells in the displayed base or quote unit;
+  `Bid` and `Ask` share one scale, `Delta` and `Volume` use their own, and
+  bars cap at 97% so adjacent columns keep a gap. The `Volume` column stays
+  optional.
+- AI step summaries between tool calls stay visible instead of collapsing
+  into Thought; only provider reasoning stays folded, and tool runs still
+  show as compact `Used N <tools>` groups.
+- The AI prompt moved into a tested builder with concise interim notes and
+  self-contained final answers, plus built-in `chart-analysis`,
+  `pine-create` and `pine-debug` skills loaded on demand through
+  `load_skill`. `THIRD_PARTY_NOTICES.md` collects the third-party notices
+  and MIT attributions; README, CONTRIBUTING and AGENTS were updated.
+- The applied Pine script stays on the chart when a layout switch hides the
+  cell that carried it (for example 2×1 → 1×1 while another cell is active).
+  On a layout change the host re-applies the stored script to the live active
+  cell, or to every live cell when `All` is on; named-layout swaps and manual
+  removal still clear it. An AI run that is still working when the cell or
+  layout changes finishes on the live active chart, and Pine editor tabs and
+  Library scripts are kept. The re-apply flow lives in `lib/pineReapply.ts`
+  with unit tests.
+
 ## 0.5.4 - 2026-12-21
 Commit: 16d60e3
 
