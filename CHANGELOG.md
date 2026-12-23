@@ -4,7 +4,7 @@ The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
 ## 0.6.1 - 2026-12-24
-Commit: pending
+Commit: 887e7ce
 
 - Custom AI skills can be written and edited in the app: Settings → AI
   assistant's `Load skills…` button opens a lazy Monaco Markdown editor for one
