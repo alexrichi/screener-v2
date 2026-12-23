@@ -4,7 +4,7 @@ The app follows the semver in `package.json`. About shows that version next to
 the build stamp; the updater compares only the version.
 
 ## 0.6.0 - 2026-12-23
-Commit: pending
+Commit: a96532e
 
 - The Order flow DOM draws proportional background histograms in the `Bid`,
   `Ask`, `Delta` and `Volume` cells in the displayed base or quote unit;
