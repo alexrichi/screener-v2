@@ -276,7 +276,7 @@ below requires.
   signatures and validation used by `pine-editor`.
   Copyright (c) 2024 Jaroslav Pantsjoha and Contributors
 - **Monaco Editor 0.57.0** — <https://github.com/microsoft/monaco-editor>: the
-  editor bundled with the Pine panel.
+  editor bundled with the Pine panel and the custom skills editor.
   Copyright (c) 2016 - present Microsoft Corporation
 
 The following permission text applies to every component listed above:

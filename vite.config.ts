@@ -66,8 +66,9 @@ export default defineConfig({
   plugins: [velaUiSource(), react(), tailwindcss()],
   resolve: {
     // Vela and the Pine editor pull React from different workspace paths; keep
-    // one copy or hooks break in development.
-    dedupe: ['react', 'react-dom'],
+    // one copy or hooks break in development. One Monaco copy keeps its editor
+    // worker and themes shared with the root dependency.
+    dedupe: ['react', 'react-dom', 'monaco-editor'],
     alias: [
       // shadcn/assistant-ui registry components use the `@/` project alias.
       { find: /^@\//, replacement: `${root.replace(/\\/g, '/')}/src/` },

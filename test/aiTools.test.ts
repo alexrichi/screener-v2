@@ -29,6 +29,7 @@ describe('AI tools', () => {
       name: skill.name,
       description: skill.description,
       instructions: skill.instructions,
+      language: 'en',
     });
     await expect(
       tools.load_skill.execute!({ id: ` ${skill.id} ` }, {} as never),
@@ -39,6 +40,50 @@ describe('AI tools', () => {
       loaded: false,
       error: 'Unknown skill "missing-skill".',
       available: AI_SKILLS.map((item) => item.id),
+    });
+  });
+
+  it('loads a custom skill from the runtime skill list with its language', async () => {
+    const custom = {
+      id: 'my-flow',
+      name: 'My Flow',
+      description: 'Flow steps',
+      instructions: 'Do the flow.',
+    };
+    const russian = {
+      id: 'ru-flow',
+      name: 'Разбор потока',
+      description: 'Шаги разбора',
+      instructions: 'Сделай разбор.',
+    };
+    const tools = createAppTools({ skills: () => [custom, russian] } as never);
+
+    await expect(
+      tools.load_skill.execute!({ id: ' my-flow ' }, {} as never),
+    ).resolves.toEqual({
+      loaded: true,
+      id: custom.id,
+      name: custom.name,
+      description: custom.description,
+      instructions: custom.instructions,
+      language: 'en',
+    });
+    await expect(
+      tools.load_skill.execute!({ id: 'ru-flow' }, {} as never),
+    ).resolves.toEqual({
+      loaded: true,
+      id: russian.id,
+      name: russian.name,
+      description: russian.description,
+      instructions: russian.instructions,
+      language: 'ru',
+    });
+    await expect(
+      tools.load_skill.execute!({ id: 'missing-skill' }, {} as never),
+    ).resolves.toEqual({
+      loaded: false,
+      error: 'Unknown skill "missing-skill".',
+      available: ['my-flow', 'ru-flow'],
     });
   });
 

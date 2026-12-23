@@ -59,6 +59,8 @@ describe('buildAiSystemPrompt', () => {
       'Retry at most three times',
       'draw_on_chart',
       'clear_drawings',
+      "load_skill reports the instructions' language",
+      "keep interim notes and the final answer in the user's language",
     ]) {
       expect(prompt).toContain(phrase);
     }
@@ -100,6 +102,26 @@ describe('buildAiSystemPrompt', () => {
     expect(buildAiSystemPrompt({ target: null, chart, activeTab })).not.toContain(
       'Active workspace:',
     );
+  });
+
+  it('lists custom skills passed through skills', () => {
+    const prompt = buildAiSystemPrompt({
+      target: null,
+      chart: null,
+      activeTab: null,
+      skills: [
+        {
+          id: 'custom-flow',
+          name: 'Custom Flow',
+          description: 'Custom workflow steps',
+          instructions: 'Do it.',
+        },
+      ],
+    });
+    expect(prompt).toContain('<id>custom-flow</id>');
+    expect(prompt).toContain('<name>Custom Flow</name>');
+    expect(prompt).toContain('<description>Custom workflow steps</description>');
+    expect(prompt).not.toContain('<id>pine-create</id>');
   });
 
   it('produces distinct output for target and chart combinations', () => {

@@ -10,7 +10,7 @@ import type {
 } from './drawings';
 import { applyEdits } from './edits';
 import { outlineScript } from './scriptOutline';
-import { AI_SKILLS, findSkill } from './skills';
+import { AI_SKILLS, detectSkillLanguage, findSkill, type AiSkill } from './skills';
 import type { AiScriptTarget } from './target';
 
 /** Source above this is not sent whole; the model reads it in ranges. */
@@ -63,6 +63,7 @@ export interface AiToolRuntime {
   updateDrawing: (id: string, patch: DrawingPatch) => { ok: boolean; error?: string };
   removeDrawing: (id: string) => { ok: boolean };
   clearDrawings: () => { removed: number };
+  skills?: () => readonly AiSkill[];
 }
 
 /**
@@ -73,17 +74,18 @@ export function createAppTools(runtime: AiToolRuntime) {
   return {
     load_skill: tool({
       description:
-        'Load the full workflow instructions for a built-in Screener skill. Call with an exact id from <available_skills> before starting a task that matches the skill description.',
+        'Load the full workflow instructions for a Screener skill (built-in or custom). Call with an exact id from <available_skills> before starting a task that matches the skill description.',
       inputSchema: z.object({
         id: z.string().describe('Skill id from <available_skills>.'),
       }),
       execute: async ({ id }) => {
-        const skill = findSkill(id);
+        const skills = runtime.skills?.() ?? AI_SKILLS;
+        const skill = findSkill(id, skills);
         if (!skill) {
           return {
             loaded: false,
             error: `Unknown skill "${id}".`,
-            available: AI_SKILLS.map((item) => item.id),
+            available: skills.map((item) => item.id),
           };
         }
         return {
@@ -92,6 +94,7 @@ export function createAppTools(runtime: AiToolRuntime) {
           name: skill.name,
           description: skill.description,
           instructions: skill.instructions,
+          language: detectSkillLanguage(skill),
         };
       },
     }),

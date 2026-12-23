@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import type { AlertSoundId, Settings, VenueId } from '../types';
+import type { AlertSoundId, Settings, ThemeMode, VenueId } from '../types';
 import { clearAiConfig, saveAiConfig, type AiStatus } from '../lib/ai/model';
 import { AI_PROVIDERS, presetById, providerIdFor } from '../lib/ai/providers';
+import { AI_SKILLS, parseSkillsDocument } from '../lib/ai/skills';
 import { ALERT_SOUNDS, playAlertSound } from '../lib/alertSound';
 import {
   getReleaseNotesEnabled,
@@ -29,6 +30,10 @@ import { cn } from '../ui/cn';
 import { Badge, Button, Input, Segmented, Select } from '../ui/primitives';
 import { Modal } from '../ui/overlays';
 
+const SkillsEditorDialog = lazy(() =>
+  import('./SkillsEditorDialog').then((module) => ({ default: module.SkillsEditorDialog })),
+);
+
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -38,6 +43,9 @@ interface Props {
   onAiChange: (status: AiStatus) => void;
   /** Which tab opens; the AI sidebar jumps straight to the creds. */
   initialTab?: 'screener' | 'ai' | 'alerts';
+  skillsDocument: string;
+  onSkillsDocumentChange: (document: string) => void;
+  theme: ThemeMode;
 }
 
 const LAYOUTS = [
@@ -139,6 +147,9 @@ export function SettingsDialog({
   aiStatus,
   onAiChange,
   initialTab = 'screener',
+  skillsDocument,
+  onSkillsDocumentChange,
+  theme,
 }: Props) {
   const [tab, setTab] = useState<'screener' | 'ai' | 'alerts' | 'updates'>('screener');
   const [draft, setDraft] = useState<Settings>(settings);
@@ -157,9 +168,14 @@ export function SettingsDialog({
   const [tgError, setTgError] = useState<string | null>(null);
   const [tgNote, setTgNote] = useState<string | null>(null);
   const [releaseNotes, setReleaseNotes] = useState(() => getReleaseNotesEnabled());
+  const [skillsEditorOpen, setSkillsEditorOpen] = useState(false);
   const updateStatus = useUpdateStatus();
   const updatePrefs = useUpdatePrefs();
   const update = updateAction(updateStatus);
+
+  useEffect(() => {
+    if (!open) setSkillsEditorOpen(false);
+  }, [open]);
 
   useEffect(() => {
     if (open) setDraft(settings);
@@ -231,6 +247,7 @@ export function SettingsDialog({
   };
 
   const aiFromEnv = aiStatus?.source === 'env';
+  const customCount = parseSkillsDocument(skillsDocument).skills.length;
   const aiDirty =
     aiBase.trim() !== (aiStatus?.baseUrl ?? '') ||
     aiModel.trim() !== (aiStatus?.model ?? '') ||
@@ -650,6 +667,29 @@ export function SettingsDialog({
           {aiNote ? <span className="text-[11px] text-positive">{aiNote}</span> : null}
           {aiError ? <span className="text-[11px] text-negative">{aiError}</span> : null}
         </div>
+
+        <div className="mt-4 border-t border-border pt-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+              Skills
+            </span>
+            <Badge tone="neutral">{AI_SKILLS.length} built-in</Badge>
+            {customCount > 0 ? (
+              <Badge tone="primary">{customCount} custom</Badge>
+            ) : null}
+            <Button variant="ghost" onClick={() => setSkillsEditorOpen(true)}>
+              Load skills…
+            </Button>
+          </div>
+          <p className="mt-1.5 text-[10px] leading-4 text-muted-foreground/70">
+            Edit custom skills as one Markdown document with YAML frontmatter
+            blocks. Custom skills are listed in &lt;available_skills&gt; and load on
+            demand via load_skill; changes apply immediately.
+          </p>
+          <p className="mt-1 text-[10px] text-muted-foreground/70">
+            Built-in: {AI_SKILLS.map((skill) => skill.id).join(', ')}
+          </p>
+        </div>
       </div>
       ) : tab === 'alerts' ? (
       <div>
@@ -860,6 +900,17 @@ export function SettingsDialog({
         </p>
       </div>
       )}
+      {skillsEditorOpen ? (
+        <Suspense fallback={null}>
+          <SkillsEditorDialog
+            open={skillsEditorOpen}
+            onOpenChange={setSkillsEditorOpen}
+            initialDocument={skillsDocument}
+            theme={theme}
+            onApply={onSkillsDocumentChange}
+          />
+        </Suspense>
+      ) : null}
     </Modal>
   );
 }

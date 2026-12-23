@@ -119,6 +119,7 @@ src/
     PinePanel.tsx                 script editor with tabs, saved scripts, apply and scan controls;
                                   lazy-loads the Monaco editor from `@screener/pine-editor/monaco/react`
     LibraryPanel.tsx              saved indicator list, import/export and actions
+    SkillsEditorDialog.tsx        Monaco Markdown editor for the custom skills document
     SettingsDialog.tsx            per-venue watch thresholds, metrics timeframe,
                                   scan defaults, updater preferences
   hooks/
@@ -136,7 +137,8 @@ src/
     ai/debugResult.ts             engine run to ScriptRunSummary mapping
     ai/model.ts                   OpenAI-compatible provider + config and transcription calls
     ai/prompt.ts                  system prompt builder
-    ai/skills.ts                  bundled SKILL.md loader/catalog
+    ai/skills.ts                  bundled SKILL.md catalog plus custom skills
+                                  document parser, ids and language detection
     ai/skills/<id>/SKILL.md       built-in skill workflows
     ai/title.ts                   one-shot generated title for assistant-ui chats
     ai/tools.ts                   app tools: script, chart context, debug run
@@ -851,9 +853,20 @@ parses name, description and body; the system prompt lists
 `<available_skills>` and the `load_skill` tool returns full instructions on
 demand. Skill ids are `chart-analysis`, `pine-create` and `pine-debug`;
 adding a skill is a new folder under `src/lib/ai/skills/` plus an import in
-`skills.ts`; no sidecar or wire change is needed. Communication and skill
-guidance is adapted from OpenCode (MIT), with attribution in
-`THIRD_PARTY_NOTICES.md`.
+`skills.ts`; no sidecar or wire change is needed. Custom skills are a single raw
+Markdown document stored at `screener.ai.skills.v1`; Settings → AI's
+`Load skills…` button opens the lazy `components/SkillsEditorDialog.tsx`
+(Monaco `markdown`, vs/vs-dark, root `monaco-editor` dependency plus Vite
+`resolve.dedupe`). `parseSkillsDocument` validates blocks with line-numbered
+errors and returns the valid skills; comment lines starting with `<!--` are
+ignored, including inside bodies; ids come from frontmatter `id`, then the
+name slug, then `custom`, always unique-suffixed against built-ins and earlier
+blocks. `SKILLS_DOCUMENT_TEMPLATE` is the empty-editor guide. `load_skill`
+returns `detectSkillLanguage(...)` and the prompt tells the model to apply the
+workflow by meaning while keeping notes and answers in the user's language.
+`combinedSkills` feeds `buildAiSystemPrompt({ skills })` and the tools runtime
+`skills()`. Communication and skill guidance is adapted from OpenCode (MIT),
+with attribution in `THIRD_PARTY_NOTICES.md`.
 
 The composer keeps the model and reasoning pickers inside the action row, which
 keeps a narrow sidebar readable. The same row carries the **Chart** toggle (the active

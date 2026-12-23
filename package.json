@@ -30,6 +30,7 @@
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
     "@luxalgo/vela": "^0.11.2",
+    "@screener/core": "file:core",
     "@siebly/hyperliquid-api": "^1.0.5",
     "ai": "^7.0.162",
     "binance": "^3.7.0",
@@ -40,6 +41,7 @@
     "coinbase-api": "^1.4.0",
     "electron-updater": "^6.8.11",
     "lucide-react": "^1.66.0",
+    "monaco-editor": "^0.57.0",
     "okx-api": "^3.2.11",
     "radix-ui": "^1.8.1",
     "react": "^19.3.1",
@@ -50,8 +52,7 @@
     "tw-shimmer": "^0.4.14",
     "ws": "^8.22.1",
     "zod": "^4.6.7",
-    "zustand": "^5.0.16",
-    "@screener/core": "file:core"
+    "zustand": "^5.0.16"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",

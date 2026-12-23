@@ -1,11 +1,11 @@
 // Communication and on-demand skill guidance adapted from OpenCode (MIT).
 // Full attribution lives in THIRD_PARTY_NOTICES.md.
 import type { ChartContext } from '../../types';
-import { AI_SKILLS } from './skills';
+import { AI_SKILLS, type AiSkill } from './skills';
 import type { AiScriptTarget } from './target';
 
-function skillCatalog(): string {
-  const entries = AI_SKILLS.flatMap((skill) => [
+function skillCatalog(skills: readonly AiSkill[]): string {
+  const entries = skills.flatMap((skill) => [
     '  <skill>',
     `    <id>${skill.id}</id>`,
     `    <name>${skill.name}</name>`,
@@ -19,8 +19,10 @@ export function buildAiSystemPrompt(input: {
   target: AiScriptTarget | null;
   chart: ChartContext | null;
   activeTab: { symbol: string; timeframe: string; layout: string } | null | undefined;
+  skills?: readonly AiSkill[];
 }): string {
   const { target, chart, activeTab } = input;
+  const skills = input.skills ?? AI_SKILLS;
   const lines = [
     '# Role',
     'You are the built-in assistant of Screener v2, a multi-venue crypto screener.',
@@ -54,7 +56,8 @@ export function buildAiSystemPrompt(input: {
     'Skills provide specialized workflow instructions for specific tasks.',
     'Call load_skill with an exact skill id before starting a task when a skill description clearly matches the task. Match on the task, not on shared keywords alone.',
     'Do not call load_skill again for a skill whose instructions are already loaded in the conversation.',
-    skillCatalog(),
+    "load_skill reports the instructions' language. Follow a skill's workflow by meaning and translate its wording as needed, but keep interim notes and the final answer in the user's language unless the user asks otherwise.",
+    skillCatalog(skills),
     '',
     '# Communication',
     'Interim notes are short visible step updates between tool calls. Keep each to one short sentence and send one only when it adds real information, such as an assumption, a discovery, a tradeoff or a blocker; never narrate routine reads, searches or edits.',

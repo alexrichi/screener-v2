@@ -83,9 +83,14 @@ questions about the chart image.
   is shown as `Editing <name>` and survives switching Pine tabs.
 - Draw: list native chart drawings, add one by tool and anchors, or update,
   restyle, remove and clear them as undoable chart actions.
-- Load built-in skills on demand: `chart-analysis`, `pine-create` and
-  `pine-debug` load via `load_skill` for chart reading, creating Pine scripts,
-  and debugging.
+- Load skills on demand via `load_skill`: the built-in `chart-analysis`,
+  `pine-create` and `pine-debug` workflows plus your own custom skills. In
+  **Settings → AI assistant**, **Load skills…** opens an in-app editor for one
+  Markdown document of skill blocks (YAML frontmatter with `name`,
+  `description`, optional `id`), stored in the app profile. The assistant sees
+  every skill in `<available_skills>`, loads the matching one for the task, and
+  keeps its notes and answers in your language even when a skill is written in
+  another language.
 
 The sidebar keeps every chat until you delete it. `Chat` / `All chats` tabs:
 history searches titles and chart context, groups chats by date, renames inline

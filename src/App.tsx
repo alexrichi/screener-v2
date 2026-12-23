@@ -150,6 +150,7 @@ import { runScriptInWorker } from './lib/ai/debugRun';
 import { fetchAiStatus, type AiStatus } from './lib/ai/model';
 import { createAppTools, type NewScriptResult } from './lib/ai/tools';
 import { buildAiSystemPrompt } from './lib/ai/prompt';
+import { combinedSkills, parseSkillsDocument } from './lib/ai/skills';
 import type { AiScriptTarget } from './lib/ai/target';
 import type { PriceAlertSeed } from './lib/priceAlert';
 import { fetchTelegramStatus } from './lib/telegram';
@@ -550,6 +551,18 @@ export default function App() {
   const [aiWidth, setAiWidth] = usePersistedState<number>('screener.ai.width', 380, isNumber, {
     sync: false,
   });
+  const [skillsDocument, setSkillsDocument] = usePersistedState<string>(
+    'screener.ai.skills.v1',
+    '',
+    isString,
+  );
+  const customSkills = useMemo(
+    () => parseSkillsDocument(skillsDocument).skills,
+    [skillsDocument],
+  );
+  const aiSkills = combinedSkills(customSkills);
+  const aiSkillsRef = useRef(aiSkills);
+  aiSkillsRef.current = aiSkills;
   const [aiTarget, setAiTarget] = useState<AiScriptTarget | null>(null);
   const aiTargetRef = useRef(aiTarget);
   aiTargetRef.current = aiTarget;
@@ -2690,6 +2703,7 @@ export default function App() {
           },
         removeDrawing: (id) => drawingHandle()?.removeDrawing(id) ?? { ok: false },
         clearDrawings: () => drawingHandle()?.clearDrawings() ?? { removed: 0 },
+        skills: () => aiSkillsRef.current,
       });
     },
     [
@@ -2708,7 +2722,12 @@ export default function App() {
     const context = target
       ? (handlesRef.current.get(target.workspaceTabId)?.chartContext() ?? null)
       : (activeWorkspace()?.chartContext() ?? null);
-    return buildAiSystemPrompt({ target, chart: context, activeTab });
+    return buildAiSystemPrompt({
+      target,
+      chart: context,
+      activeTab,
+      skills: aiSkillsRef.current,
+    });
   }, [activeTab, activeWorkspace]);
 
   const saveSettings = useCallback(
@@ -3183,6 +3202,9 @@ export default function App() {
         aiStatus={aiStatus}
         onAiChange={setAiStatus}
         initialTab={settingsTab}
+        skillsDocument={skillsDocument}
+        onSkillsDocumentChange={setSkillsDocument}
+        theme={theme}
       />
 
       <WhatsNewDialog
